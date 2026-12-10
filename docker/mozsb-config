@@ -1,0 +1,3 @@
+# mozsb launcher settings for the factory: agents may write under /build only (firefoxRepo, worktreesDir, stateDir).
+SRC = /build
+NO_SSH_AGENT = 1

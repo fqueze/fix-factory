@@ -1,0 +1,19 @@
+{
+  "port": 4300,
+  "stateDir": "/build/fix-factory-state",
+  "firefoxRepo": "/build/firefox",
+  "worktreesDir": "/build/worktrees",
+  "baseRef": "origin/main",
+  "phabPollMinutes": 10,
+  "metaBugBlocks": [],
+  "phabPollHours": 3,
+  "claudeCommand": ["mozsb", "claude"],
+  "mozPhabCommand": "moz-phab",
+  "bugzillaEmail": "you@mozilla.com",
+  "allowedHosts": [],
+  "maxAgents": 2,
+  "maxBuilds": 1,
+  "maxWorktrees": 2,
+  "worktreePool": 2,
+  "dryRun": true
+}
