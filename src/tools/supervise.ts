@@ -193,24 +193,29 @@ function main(): void {
       return;
     }
     busy = true;
-    do {
-      again = false;
-      attempted = codeFingerprint(root);
-      if (check && !(await checked(attempted))) {
-        log("keeping the running version");
-        continue;
-      }
-      if (overlap) {
-        const old = child;
-        await start();
-        await stop(old);
-      } else {
-        await stop();
-        await start();
-      }
-      if (!exiting) log(`restarted ${args[0]}`);
-    } while (again);
-    busy = false;
+    try {
+      do {
+        again = false;
+        attempted = codeFingerprint(root);
+        if (check && !(await checked(attempted))) {
+          log("keeping the running version");
+          continue;
+        }
+        if (overlap) {
+          const old = child;
+          await start();
+          await stop(old);
+        } else {
+          await stop();
+          await start();
+        }
+        if (!exiting) log(`restarted ${args[0]}`);
+      } while (again);
+    } catch (e) {
+      log(`restart failed: ${(e as Error).message}`);
+    } finally {
+      busy = false;
+    }
   }
 
   // Editors write a file in several steps, and edits come in bursts.

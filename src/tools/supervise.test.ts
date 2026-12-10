@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -90,4 +91,41 @@ test("pollCode: one notice per change of the code's content, none while it stays
     stop();
     rmSync(root, { recursive: true });
   }
+});
+
+describe("a restart that can't read the code", { skip: process.getuid?.() === 0 ? "root reads files whatever their mode" : false }, () => {
+  async function waitFor(condition: () => boolean): Promise<void> {
+    for (let i = 0; i < 1000 && !condition(); i++) await sleep(20);
+    assert.ok(condition(), "timed out");
+  }
+
+  it("logs the error, keeps the supervisor running, and restarts once the code is readable again", async () => {
+    const root = mkdtempSync(join(tmpdir(), "restart-"));
+    const data = join(root, "src", "data.ts");
+    const other = join(root, "src", "other.ts");
+    const supervisor = (() => {
+      mkdirSync(join(root, "src", "tools"), { recursive: true });
+      copyFileSync(join(import.meta.dirname, "supervise.ts"), join(root, "src", "tools", "supervise.ts"));
+      writeFileSync(join(root, "src", "child.ts"), 'console.error("child up");\nsetInterval(() => {}, 1000);\n');
+      writeFileSync(data, "1");
+      writeFileSync(other, "1");
+      return spawn(process.execPath, [join(root, "src", "tools", "supervise.ts"), "src/child.ts"], { cwd: root });
+    })();
+    let stderr = "";
+    supervisor.stderr.on("data", (text) => (stderr += text));
+    try {
+      await waitFor(() => stderr.includes("child up"));
+      chmodSync(data, 0);
+      writeFileSync(other, "2");
+      await waitFor(() => stderr.includes("restart failed"));
+      assert.equal(supervisor.exitCode, null, `the supervisor stopped: ${stderr}`);
+      chmodSync(data, 0o644);
+      writeFileSync(other, "3");
+      await waitFor(() => stderr.includes("restarted src/child.ts"));
+    } finally {
+      supervisor.kill("SIGTERM");
+      await sleep(200);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
