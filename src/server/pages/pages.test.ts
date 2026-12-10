@@ -925,8 +925,11 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.doesNotMatch(menu("p-over"), /up to here/);
     // A patch under it waiting for your review: disabled, saying which.
     delete r.patches["p-under"].approved;
-    assert.match(menu("p-focus"), /<button[^>]* disabled title="Sends the patches under it too: “Bug 1 - Under it, r=x” isn&#39;t approved, or is WIP\/DEBUG">moz-phab submit up to here<\/button>/);
+    assert.match(menu("p-focus"), /<button[^>]* disabled title="Not yet: it would send the patches under this one too, and you haven&#39;t approved “Bug 1 - Under it, r=x” yet">moz-phab submit up to here<\/button>/);
     assert.doesNotMatch(menu("p-under"), /up to here/, "not approved itself: not offered");
+    // Already on Phabricator: resubmitted from its interdiff, no approval asked.
+    r.patches["p-under"].revision = 7;
+    assert.match(menu("p-focus"), /<button type="button"[^>]* data-mozphab="[^"]*upTo[^"]*" title="Runs it here[^"]*">moz-phab submit up to here<\/button>/);
   });
 
   it("8. submit: the summary line tells try from the pushes made, not a declined one", () => {

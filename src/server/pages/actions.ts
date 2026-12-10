@@ -475,16 +475,24 @@ function mozPhabButton(r: RequestState, stack: StackView, disabled: string | und
 }
 
 // In an approved patch's ⋯ menu, below the stack's top: moz-phab submit of the stack up to it, to send what's ready
-// while a patch above it needs more work. Not while a patch under it waits for your review or is WIP/DEBUG.
+// while a patch above it needs more work. Not while a patch under it waits for your review (one not on Phabricator yet)
+// or is WIP/DEBUG.
 export function submitUpToEntry(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
   const stack = stackOfPatch(r, p.id);
-  if (!stack || isLanded(r, p) || reviewStatus(p, ctx.fingerprint) !== "approved" || wipTitle(p.title)) return null;
+  if (!stack || isLanded(r, p) || unapproved([p], ctx.fingerprint).length || wipTitle(p.title)) return null;
   const open = stack.order.map((id) => r.patches[id]).filter((q) => !isLanded(r, q));
   const at = open.indexOf(p);
   if (at === open.length - 1) return null;
   const under = open.slice(0, at);
-  const unready = under.filter((q) => wipTitle(q.title) || reviewStatus(q, ctx.fingerprint) !== "approved");
-  const why = unready.length ? `Sends the patches under it too: ${unready.map((q) => `“${q.title}”`).join(", ")} ${unready.length === 1 ? "isn't" : "aren't"} approved, or ${unready.length === 1 ? "is" : "are"} WIP/DEBUG` : undefined;
+  const titles = (qs: PatchView[]) => qs.map((q) => `“${q.title}”`).join(", ");
+  const wip = under.filter((q) => wipTitle(q.title));
+  // Those already on Phabricator are resubmitted from their interdiff: no approval asked (unapproved).
+  const unseen = unapproved(under, ctx.fingerprint).filter((q) => !wipTitle(q.title));
+  const reasons = [
+    ...(unseen.length ? [`you haven't approved ${titles(unseen)} yet`] : []),
+    ...(wip.length ? [`${titles(wip)} ${wip.length === 1 ? "is" : "are"} WIP/DEBUG`] : []),
+  ];
+  const why = reasons.length ? `Not yet: it would send the patches under this one too, and ${reasons.join("; ")}` : undefined;
   return html`<span>${mozPhabButton(r, stack, why, ctx, undefined, p.sha)}${why ? html` <span class="sub" title="${why}">${why}</span>` : null}</span>`;
 }
 
