@@ -27,6 +27,7 @@ Try:
 
 Builds and runs:
 - Your worktree has an artifact build. When you change native code (C++, Rust) and need to run it, don't build yourself: commit what you have and stop with state "needs a build" and `build` "opt" or "debug" (debug for assertions and leak checks). The factory moves your worktree, at the same path, onto a tree with that build compiled, and resumes you.
+- Your sandbox has no /etc/os-release. For the distribution, read /usr/lib/os-release, which it links to.
 
 Files:
 - Write <notes>/evidence.md (what shows the cause, and why the fix belongs where it is) and <notes>/reproduction.md (how to reproduce it, how often it failed with and without the fix), plus <notes>/reproduction.diff if you widened the race.
