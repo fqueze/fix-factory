@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
     bubblewrap build-essential ca-certificates curl wget unzip zip git \
-    python3 python3-pip python3-venv procps xz-utils less net-tools strace \
+    python3 python3-pip python3-venv python3-dev procps xz-utils less net-tools strace \
     dbus-x11 fontconfig fonts-dejavu fonts-liberation \
     libgtk-3-0t64 libasound2t64 libavcodec-extra60 libpulse0 pulseaudio-utils \
     libx11-xcb1 libxcb1 libxcb-render0 libxcb-shm0 libxcb-glx0 libxcb-shape0 libxxf86vm1 \

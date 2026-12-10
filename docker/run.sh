@@ -29,6 +29,7 @@ case "${1:-}" in
     docker create --name "$NAME" --init --shm-size=2g \
       --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
       --cap-add SYS_PTRACE \
+      -e MOZSB_EXTRA_RO_DIRS=/factory -e MOZSB_EXTRA_BIN_DIR=/home/ubuntu/.mozbuild/bin \
       -p 127.0.0.1:4300:4300 -p 127.0.0.1:4301:4301 \
       -v "$PREFIX-build:/build" \
       -v "$PREFIX-home:/home/ubuntu" \
