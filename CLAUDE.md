@@ -19,6 +19,7 @@ patches on Phabricator. Node 24 + TypeScript, no frameworks, no dependencies bey
   `ORCHESTRATOR.md` (the planner's rules) are references;
   `PROMPTS.md` is generated; `MVP.md`, `WORKFLOW.md`, `COMPONENTS.md`, `initial-prompt.md` and `research/` are the
   initial design (historical: the code went further and elsewhere).
+- `docker/`: the Linux container the factory runs in on macOS (image, `run.sh`, seed files); see `docker/README.md`.
 
 ## Working on it
 
