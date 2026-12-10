@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
-import { codeFingerprint, watchTree } from "./supervise.ts";
+import { codeFingerprint, pollCode, watchTree } from "./supervise.ts";
 
 describe("watchTree", () => {
   let base: string;
@@ -61,4 +61,33 @@ test("codeFingerprint: the same code, the same fingerprint; any change under src
   assert.equal(codeFingerprint(root), first);
   writeFileSync(join(root, "src", "a.ts"), "export const a = 2;\n");
   assert.notEqual(codeFingerprint(root), first);
+});
+
+test("pollCode: one notice per change of the code's content, none while it stays the same", async () => {
+  const root = mkdtempSync(join(tmpdir(), "poll-"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "a.ts"), "1");
+  let acted = codeFingerprint(root);
+  let notices = 0;
+  const stop = pollCode(
+    root,
+    () => acted,
+    () => {
+      acted = codeFingerprint(root);
+      notices++;
+    },
+    20,
+  );
+  try {
+    await sleep(100);
+    assert.equal(notices, 0);
+    writeFileSync(join(root, "src", "a.ts"), "2");
+    for (let i = 0; i < 200 && !notices; i++) await sleep(10);
+    assert.equal(notices, 1);
+    await sleep(100);
+    assert.equal(notices, 1);
+  } finally {
+    stop();
+    rmSync(root, { recursive: true });
+  }
 });

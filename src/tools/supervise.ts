@@ -71,6 +71,21 @@ export function watchTree(dir: string, onChange: () => void, onError: (e: Error)
   return () => drop(dir);
 }
 
+// Edits made on a Mac don't reach watchTree inside the container (Docker Desktop's file sharing passes no events),
+// so the code is also read every few seconds: onChange runs when its fingerprint differs from acted().
+export function pollCode(root: string, acted: () => string, onChange: () => void, everyMs: number): () => void {
+  const timer = setInterval(() => {
+    let now: string;
+    try {
+      now = codeFingerprint(root);
+    } catch {
+      return; // a file was being written or checked out: the next tick reads it again
+    }
+    if (now !== acted()) onChange();
+  }, everyMs);
+  return () => clearInterval(timer);
+}
+
 if (import.meta.main) main();
 
 function main(): void {
@@ -153,9 +168,8 @@ function main(): void {
       return false;
     }
   };
-  async function checked(): Promise<boolean> {
+  async function checked(fp: string): Promise<boolean> {
     mkdirSync(cacheDir, { recursive: true });
-    const fp = codeFingerprint(root);
     for (;;) {
       const result = readJson(resultFile);
       if (result?.fp === fp) return result.ok === true;
@@ -172,6 +186,7 @@ function main(): void {
 
   let busy = false;
   let again = false;
+  let attempted = codeFingerprint(root);
   async function restart(): Promise<void> {
     if (busy) {
       again = true;
@@ -180,7 +195,8 @@ function main(): void {
     busy = true;
     do {
       again = false;
-      if (check && !(await checked())) {
+      attempted = codeFingerprint(root);
+      if (check && !(await checked(attempted))) {
         log("keeping the running version");
         continue;
       }
@@ -199,17 +215,15 @@ function main(): void {
 
   // Editors write a file in several steps, and edits come in bursts.
   let timer: NodeJS.Timeout | undefined;
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void restart(), 1000);
+  };
   // Everything the check reads: a change to a test fixture or a prompt is a new version too.
   for (const d of CODE_DIRS.filter((d) => statSync(join(root, d), { throwIfNoEntry: false })?.isDirectory())) {
-    watchTree(
-      join(root, d),
-      () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => void restart(), 1000);
-      },
-      (e) => log(`watching: ${e.message}`),
-    );
+    watchTree(join(root, d), schedule, (e) => log(`watching: ${e.message}`));
   }
+  pollCode(root, () => attempted, schedule, 10_000);
   // The child goes with supervise; start() won't start another during an in-flight restart.
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
