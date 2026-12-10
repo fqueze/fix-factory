@@ -665,6 +665,7 @@ class Planner {
     this.testPlans();
     this.sinceApproved();
     this.supersededFailures();
+    this.abandonedConflicts();
     // Last: a worktree a job starts in this pass (an author resumed in the one just restored for it) stays.
     this.pruneWorktrees();
   }
@@ -945,6 +946,13 @@ class Planner {
     );
     // Failed, it is retried or blocks under its own key.
     if (retry) return retry.end && succeeded(retry) ? retry : undefined;
+    // A conflict it left in its worktree, aborted since as nothing went on to resolve it (abandonedConflicts): run
+    // again, for one that is resolved.
+    if (succeeded(last) && this.view.byKey.get(`abort:${last.job}:abandoned`)?.some(succeeded)) {
+      const again = make ? make() : this.retryPlan(last);
+      if (again) this.start(key, again);
+      return undefined;
+    }
     if (succeeded(last)) {
       // What its earlier failures asked of you is moot.
       for (const j of jobs) if (j !== last) this.clear(`failed:${j.job}`);
@@ -995,6 +1003,26 @@ class Planner {
   // A resolve-conflict (or the abort after one) runs in the worktree at cwd, or the latest job that changed its branch
   // left a conflict there in the last minutes, for a resolve-conflict about to start. Not longer: one nothing comes back
   // to fails what runs there after it, as a flag.
+  // A conflict a stack rewrite left in its worktree for resolve-conflict, that no rule goes on to resolve this pass (the
+  // stack changed, the rewrite waits for new commits): aborted, or every job run there fails on it, moz-phab included.
+  // The rewrite, wanted again, runs again (want).
+  private abandonedConflicts(): void {
+    const cwds = new Set(this.view.jobs.filter((j) => j.cwd && ["assemble", "rewrite", "try-branch"].includes(j.purpose.what)).map((j) => j.cwd!));
+    for (const cwd of cwds) {
+      const writers = this.view.jobs.filter((j) => j.cwd === cwd && ["assemble", "rewrite", "try-branch", "resolve", "abort"].includes(j.purpose.what));
+      if (writers.some((j) => !j.end)) continue;
+      // One that failed (on that conflict, say) changed nothing.
+      const last = writers.filter(succeeded).at(-1);
+      if (!last || last.purpose.what === "resolve" || last.purpose.what === "abort") continue;
+      const out = this.out<{ conflictLeft?: boolean; conflict?: { sha: string } }>(last);
+      if (!out.conflictLeft || !out.conflict) continue;
+      const sha = out.conflict.sha;
+      // Resolved, or aborted, by the rule that made it.
+      if ([...this.wantedKeys].some((k) => (k.startsWith("resolve:") && k.includes(`:${sha}`)) || k === `abort:${last.job}`)) continue;
+      this.want(`abort:${last.job}:abandoned`, () => this.cli("abort", "sh", ["-c", ABORT_CHERRY_PICK], { cwd, purpose: { ...(last.purpose.stack ? { stack: last.purpose.stack } : {}) } }));
+    }
+  }
+
   private conflictLeft(cwd: string): boolean {
     const writers = this.view.jobs.filter((j) => j.cwd === cwd && ["assemble", "rewrite", "try-branch", "resolve", "abort"].includes(j.purpose.what));
     if (writers.some((j) => !j.end && (j.purpose.what === "resolve" || j.purpose.what === "abort"))) return true;
