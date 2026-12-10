@@ -965,10 +965,18 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     })(),
     under: parts.some((x) => x.under) ? html`${parts.map((x) => x.under)}` : null,
     lazy: { r, ctx },
-    body: () => html`${whyPart(r, item)}${debugCommitsHtml(r, item)}${ps.map((p, n) => {
-      const b = parts[n].body();
-      return b.value.trim() ? html`<h4 class="part">${patchTitle(p)}</h4>${b}` : null;
-    })}${controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}${talkBox(r, item, ctx, ps[0])}`,
+    // A part per patch, shown alone by a click on its line, and the fix's own (a click elsewhere on the row): see
+    // showPart in client.js.
+    body: () => {
+      const part = (key: string, cls: string, content: Html) => {
+        const fold = `fix-${item.id}/${key}`;
+        return html`<div class="fpart ${cls}${ctx.openFolds?.get(r.id)?.has(fold) ? " shown" : null}" data-fold="${fold}">${content}</div>`;
+      };
+      return html`${ps.map((p, n) => {
+        const b = parts[n].body();
+        return part(p.id, "ppart", html`<h4 class="part">${patchTitle(p)}</h4>${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}`);
+      })}${part("item", "ipart", html`${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}`)}`;
+    },
   });
 }
 

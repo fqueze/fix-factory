@@ -242,7 +242,7 @@ describe("commands", () => {
     const plan = sc.plan(`author:i-a:comment:${c.id}`);
     assert.equal(plan.agent?.sessionId, "s-1");
     assert.equal(plan.agent?.resume, true);
-    assert.match(plan.agent?.message ?? "", /drop the timeout/);
+    assert.match(plan.agent?.message ?? "", /^A comment on your fix:\ndrop the timeout/);
     assert.equal(sc.state().items["i-a"].state, "investigating");
     // It answers each point with what backs it; the page shows the comment with that answer.
     assert.match(plan.agent?.message ?? "", /answering each point of it in a line/);

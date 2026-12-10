@@ -201,6 +201,8 @@
   // A link to a part of the page (the agents list's, a ⚑'s) opens it and the folds it's in, its request first, then
   // scrolls to it: inside a closed one, it would land wherever that fold is. Its dropdown closes.
   function goTo(target) {
+    // A patch of a fix of several: its row opened on its part.
+    if (target.matches(".patchline") && partOfLine(target)) showPart(partOfLine(target));
     for (var d = target.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
     // A patch's line is laid out by its parts (display: contents), so has no box to scroll to: its first part has.
     while (getComputedStyle(target).display === "contents" && target.firstElementChild) target = target.firstElementChild;
@@ -244,8 +246,10 @@
       }
       var el = requestElement(request);
       if (el && root.contains(el) && !el.querySelector(":scope > .rbody[data-lazy]")) {
+        // A part of a fix's row (fix-<item>/<part>) is there while its row is: its body may not be loaded yet.
+        var fold = key.slice(sp + 1).split("/")[0];
         var present = Array.prototype.some.call(el.querySelectorAll("details[data-fold], .sec[data-fold]"), function (d) {
-          return d.dataset.fold === key.slice(sp + 1);
+          return d.dataset.fold === fold;
         });
         if (!present) opened.delete(key);
       }
@@ -275,8 +279,59 @@
       // Rendered for what was open when it was asked for: what you closed since stays closed.
       else if (d.open && !opened.has(key)) d.open = false;
     });
+    // Its rows, or the row whose body it is.
+    var within = root.closest && root.closest("details.row[data-fold^='fix-']");
+    (within ? [within] : root.querySelectorAll("details.row[data-fold^='fix-']")).forEach(markParts);
     saveOpened();
   }
+  // A fix of several patches: its row shows one part, a patch's (a click on its line) or the fix's own (a click
+  // elsewhere on its summary), its line marked; the fix's own when none was picked.
+  function partKey(row, part) {
+    return keyOf(row) + "/" + part;
+  }
+  function partOfLine(line) {
+    var row = line.closest("details.row");
+    return row && row.dataset.fold.startsWith("fix-") ? { row: row, part: line.dataset.patch } : null;
+  }
+  function shownPart(row) {
+    var prefix = keyOf(row) + "/";
+    var key = Array.from(opened).find(function (k) {
+      return k.startsWith(prefix);
+    });
+    return key ? key.slice(prefix.length) : "item";
+  }
+  function markParts(row) {
+    var part = shownPart(row);
+    row.querySelectorAll(".fpart[data-fold]").forEach(function (p) {
+      p.classList.toggle("shown", p.dataset.fold === row.dataset.fold + "/" + part);
+    });
+    row.querySelectorAll("summary .patchline").forEach(function (l) {
+      l.classList.toggle("sel", row.open && l.dataset.patch === part);
+    });
+  }
+  function showPart(x) {
+    var prefix = keyOf(x.row) + "/";
+    opened.forEach(function (k) {
+      if (k.startsWith(prefix)) opened.delete(k);
+    });
+    if (x.part !== "item") opened.add(partKey(x.row, x.part));
+    markParts(x.row);
+    saveOpened();
+  }
+  document.addEventListener("click", function (event) {
+    var t = event.target;
+    if (!t.closest || t.closest("a, button, input, textarea, select, label")) return;
+    var summary = t.closest("details.row > summary");
+    var row = summary && summary.parentElement;
+    if (!row || !row.dataset.fold.startsWith("fix-")) return;
+    var line = t.closest(".patchline");
+    var part = line ? line.dataset.patch : "item";
+    // Open on another part: that part, the row staying open.
+    if (row.open && shownPart(row) !== part) {
+      event.preventDefault();
+      showPart({ row: row, part: part });
+    } else if (!row.open) showPart({ row: row, part: part });
+  });
   document.addEventListener(
     "toggle",
     function (event) {
@@ -285,6 +340,14 @@
       if (!key || d.open === opened.has(key)) return;
       if (d.open) opened.add(key);
       else opened.delete(key);
+      // A fix's row, closed, forgets its part.
+      if (d.matches("details.row[data-fold^='fix-']")) {
+        if (!d.open)
+          opened.forEach(function (k) {
+            if (k.startsWith(key + "/")) opened.delete(k);
+          });
+        markParts(d);
+      }
       saveOpened();
     },
     true

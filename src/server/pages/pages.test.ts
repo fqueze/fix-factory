@@ -578,6 +578,21 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.doesNotMatch(summary, /same bug/);
   });
 
+  it("opens a fix of two patches on a part each, a patch's alone or the fix's own, shown as you left it", () => {
+    const T = "r-20261013-tab-failures";
+    const r = structuredClone(get(T));
+    r.patches["p-close2"] = { ...r.patches["p-close"], id: "p-close2", sha: "e".repeat(40), title: "Bug 2 - Second part, r=dao.", testPlan: undefined, review: undefined };
+    const st = Object.values(r.stacks).find((x) => x.order.includes("p-close"));
+    if (st) st.order.splice(st.order.indexOf("p-close") + 1, 0, "p-close2");
+    const fix = rowOf(renderRequest(r, { ...ctx, openFolds: new Map([[T, new Set(["fix-i-close", "fix-i-close/p-close2"])]]) }, true).value, "fix-i-close");
+    const parts = [...fix.matchAll(/<div class="fpart (\w+)( shown)?" data-fold="fix-i-close\/([\w-]+)">/g)].map((m) => [m[1], m[3], !!m[2]]);
+    assert.deepEqual(parts, [["ppart", "p-close", false], ["ppart", "p-close2", true], ["ipart", "item", false]]);
+    const part = (key: string) => fix.slice(fix.indexOf(`data-fold="fix-i-close/${key}"`)).split('<div class="fpart ')[0];
+    assert.match(part("p-close2"), /Second part[^]*No test plan, review or comment on this patch yet/);
+    assert.match(part("item"), /What the factory did/);
+    assert.doesNotMatch(part("p-close"), /What the factory did/);
+  });
+
   it("asks you when its author disagrees with your message, with Tell it again, Go ahead and Close", () => {
     const D = "r-20261015-downloads-stuck";
     const r = structuredClone(get(D));

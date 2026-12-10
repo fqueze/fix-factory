@@ -689,3 +689,7 @@ html:has(details.tp-panel[open], .mp-backdrop) { overflow: hidden; }
 .tp-main > .testplan { margin-top: 4px; }
 .tp-main > form.revise { margin-top: 6px; }
 .tp-foot { padding: 10px 14px; display: flex; justify-content: flex-end; border-top: 1px solid var(--border); }
+/* A fix of several patches shows one part: a patch's, picked by a click on its line, or the fix's own. */
+.fpart:not(.shown) { display: none; }
+.rowbody:not(:has(.fpart.shown)) .ipart { display: block; }
+details.row[open] .patchline.sel .pname { color: var(--accent); }

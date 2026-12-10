@@ -338,7 +338,9 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
     }
     case "comment-fix": {
       const item = s.patches[c.patch]?.item;
-      const error = item ? resume(item, "comment", `A comment on your fix:\n${c.text}\n\nAddress it by amending your commit, then end with the JSON report again. ${ANSWER_EACH} If you think it is wrong, don't do it: leave your commits as they are and say why in \`disagreement\`.${draftsNote(s, item)}`) : "this patch has no group, so no author to tell";
+      // Of several patches, the one it was written on (the page has a box per patch).
+      const on = item && Object.values(s.patches).filter((p) => p.item === item).length > 1 ? `your patch “${s.patches[c.patch].title}”` : "your fix";
+      const error = item ? resume(item, "comment", `A comment on ${on}:\n${c.text}\n\nAddress it by amending your commit, then end with the JSON report again. ${ANSWER_EACH} If you think it is wrong, don't do it: leave your commits as they are and say why in \`disagreement\`.${draftsNote(s, item)}`) : "this patch has no group, so no author to tell";
       if (!error) ev({ type: "comment-sent", patch: c.patch, text: c.text, key: answeredBy });
       done(!error, error);
       break;
