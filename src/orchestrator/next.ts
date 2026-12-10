@@ -1026,8 +1026,9 @@ class Planner {
   private conflictLeft(cwd: string): boolean {
     const writers = this.view.jobs.filter((j) => j.cwd === cwd && ["assemble", "rewrite", "try-branch", "resolve", "abort"].includes(j.purpose.what));
     if (writers.some((j) => !j.end && (j.purpose.what === "resolve" || j.purpose.what === "abort"))) return true;
-    const last = writers.filter((j) => j.end).at(-1);
-    if (!last?.end || !succeeded(last) || last.purpose.what === "resolve" || last.purpose.what === "abort") return false;
+    // One that failed (on that conflict, say) changed nothing.
+    const last = writers.filter(succeeded).at(-1);
+    if (!last?.end || last.purpose.what === "resolve" || last.purpose.what === "abort") return false;
     return this.out<{ conflictLeft?: boolean }>(last).conflictLeft === true && this.ctx.now - last.end.at < 10 * 60_000;
   }
 
