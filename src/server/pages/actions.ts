@@ -196,8 +196,9 @@ export function flagControlsOf(r: RequestState, n: NeedsUser, ctx: RenderContext
         // Its findings are its author's to address: what you tell it goes to that author, as on its row.
         job?.kind === "agent" && !isAuthorJob(job) && !accept ? null : said(talk),
         accept ? null : handBack,
-        // A script of the request's own (a try dry run, say) that later work made moot: a note, not a question.
-        item === undefined && job?.kind !== "agent" ? dismissButton(r.id, n.key, back) : null,
+        // One later work made moot (a script of the request's own, a try dry run, say; an author's, its item since
+        // fixed otherwise): it goes, nothing else changed.
+        dismissButton(r.id, n.key, back),
       );
       break;
     }

@@ -601,6 +601,7 @@ class Planner {
       this.cleanup();
       this.evictPicked();
       this.testPlans();
+      this.supersededFailures();
       return;
     }
     // Agents read CI's profiles with profiler-cli: one too old to load them has them guess. Nothing starts
@@ -681,6 +682,8 @@ class Planner {
   // A ⚑ about a stack's job that failed, made moot by a later one of the same kind on the same stack that went
   // through (a rewrite in another order): once nothing asks for the failed one's key anymore, it goes away.
   private supersededFailures(): void {
+    // A failure of an item that landed since: nothing of it is left to do.
+    for (const n of this.s.needsUser) if (n.key.startsWith("failed:") && n.item !== undefined && this.s.items[n.item]?.state === "landed") this.clear(n.key);
     // A worktree restore that failed, made moot by a later restore of the same tree that went through (another key:
     // a newer version of it, a retry).
     const restoreOf = (j: JobRecord | undefined) => (j?.purpose.key.startsWith("wt-restore:") ? j.purpose.key.split(":")[1] : undefined);

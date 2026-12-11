@@ -4921,6 +4921,17 @@ describe("10. done", () => {
     assert.equal(sc.state().step, "done");
   });
 
+  it("done, it drops the failures of an item that landed since: nothing of it is left to do", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("published") });
+    sc.settle();
+    assert.equal(sc.state().step, "done");
+    sc.add({ type: "needs-user", request: ID, key: "failed:j-old", action: "The author is blocked", detail: "d", job: "j-old", item: "i-test-a" });
+    sc.settle();
+    assert.ok(!sc.state().needsUser.some((n) => n.key === "failed:j-old"));
+    assert.equal(sc.state().step, "done");
+  });
+
   it("done, it asks no reorg it asked for while its patches landed", () => {
     const sc = inReview();
     sc.add({ type: "needs-user", request: ID, key: "land:root:x", action: "Stack reordered: 2 landable patches moved to the bottom", detail: "d", stack: "root" });

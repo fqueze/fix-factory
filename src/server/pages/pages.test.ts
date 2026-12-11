@@ -412,7 +412,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(jobs, /<span class="res ok">answering you<\/span> <span class="sub">Opus · 4 min · <a class="cost" href="http:\/\/localhost:4242\/from-url\/[^"]*%2Fprofile\?thread=0" target="_blank" rel="noopener" title="Its profile">\$0\.88<\/a><\/span>/);
     assert.ok(!jobs.includes(cmd({ cmd: "stop", job: "j-recover", request: "r-20261013-tab-failures" })), "finished jobs can't be stopped");
   });
-  it("every ⚑ has a way out: accept after the review limit, retry a failed or stopped job, continue with its author, dismiss the rest", () => {
+  it("every ⚑ has a way out: accept after the review limit, retry a failed or stopped job, continue with its author, dismiss any failure, made moot since", () => {
     const D = "r-20261015-downloads-stuck";
     const h = expanded(D);
     const header = h.slice(0, h.indexOf("</summary>"));
@@ -428,11 +428,13 @@ describe("one fixture per step of docs/MVP.md", () => {
     const race = rowOf(h, "patch-p-race");
     assert.ok(has(race, { cmd: "accept-review", item: "i-race", request: D }));
     assert.ok(has(race, { cmd: "continue", request: D, item: "i-race" }));
-    assert.doesNotMatch(race, />(Retry|Dismiss)</);
+    assert.doesNotMatch(race, />Retry</);
+    assert.ok(has(race, { cmd: "dismiss", key: "failed:j-review-race", request: D }));
     const fetch = rowOf(h, "item-i-fetch");
     assert.ok(has(fetch, { cmd: "retry", job: "j-fetch", request: D }));
     assert.ok(has(fetch, { cmd: "continue", request: D, item: "i-fetch" }));
-    assert.doesNotMatch(fetch, />(Accept the patch as it is|Dismiss)</);
+    assert.doesNotMatch(fetch, />Accept the patch as it is</);
+    assert.ok(has(fetch, { cmd: "dismiss", key: "failed:j-fetch", request: D }));
     assert.match(fetch, /<span class="state">needs you: fetch test artifacts failed twice<\/span>/);
     assert.match(fetch, /title="Runs fetch test artifacts again">Retry</);
     // A failed script's log is a click away.
