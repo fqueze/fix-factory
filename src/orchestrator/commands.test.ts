@@ -823,13 +823,13 @@ describe("commands", () => {
     assert.equal(sc.state().items["i-b"].state, "left as-is", "no patch of its own: closed");
   });
 
-  it("retry is retry-job without a reason, never for a try push", () => {
+  it("retry is retry-job without a reason, a script made again by the planner, never for a try push", () => {
     const sc = withPatch();
     sc.startJob({ purpose: { key: "prior-art:i-a", what: "prior-art", item: "i-a" }, kind: "script", name: "bugzilla.ts prior-art", item: "i-a", cwd: "/r", cli: { tool: "bugzilla.ts", args: ["prior-art"] } });
     const job = sc.complete("prior-art:i-a", { exitCode: 1, error: "down" });
     sc.add({ type: "needs-user", request: ID, key: `failed:${job}`, action: "failed", detail: "down", job, item: "i-a" });
-    run(sc, cmd({ cmd: "retry", job }));
-    assert.ok(sc.running("prior-art:i-a"));
+    assert.ok(!run(sc, cmd({ cmd: "retry", job })).some((e) => e.type === "start"));
+    assert.ok(sc.view().done.has(`reopen:${job}`));
     assert.deepEqual(sc.open(), []);
     sc.startJob({ purpose: { key: "push:A", what: "push", push: "A" }, kind: "script", name: "try.ts push", cwd: "/r", cli: { tool: "try.ts", args: ["push"] } });
     const push = sc.complete("push:A", { exitCode: 1, error: "lando" });

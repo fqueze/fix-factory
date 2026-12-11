@@ -2108,6 +2108,35 @@ describe("5. a patch that landed while the stack was being built", () => {
     assert.deepEqual(sc.state().stacks.root.order, ["p-test-a"]);
   });
 
+  it("a stack rewrite that failed twice, retried by you, is made again from what the planner has now, not its saved plan", () => {
+    const sc = twoReviewed();
+    sc.complete("wt:root", { output: { name: `${ID}-root`, path: `/wt/${ID}-root`, branch: `${ID}-root` } });
+    const [assemble] = sc.settle();
+    const hash = assemble.split(":")[2];
+    sc.complete(assemble, { output: { branch: `${ID}-root`, commits: [{ sha: sha("1"), newSha: sha("a") }, { sha: sha("2"), newSha: sha("b") }], skipped: [], empty: [] } });
+    sc.settle();
+    sc.complete(`deps:root:${hash}`, { output: [] });
+    sc.complete(`effort:p-test-a:${sha("1")}`, { report: { effort: 2, reason: "r", feedback: [] } });
+    sc.complete(`effort:p-test-b:${sha("2")}`, { report: { effort: 1, reason: "r", feedback: [] } });
+    const [ord] = sc.settle();
+    sc.complete(ord, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
+    const re = `re${ord}`;
+    sc.settle();
+    // Its saved plan, as an earlier planner made it.
+    sc.plans.set(sc.running(re), { ...sc.plan(re), cli: { tool: "stack.ts", args: ["rewrite", "--stale"] } });
+    const failed = sc.complete(re, { exitCode: 1, error: "edit for a commit not in the order" });
+    sc.settle();
+    sc.complete(re, { exitCode: 1, error: "edit for a commit not in the order" });
+    sc.settle();
+    const flag = sc.state().needsUser.find((n) => n.key.startsWith("failed:"))!;
+    assert.match(flag.action, /failed twice/);
+    command(sc, { cmd: "retry", job: flag.job });
+    assert.ok(!sc.state().needsUser.some((n) => n.key === flag.key));
+    assert.deepEqual(sc.settle(), [re]);
+    assert.ok(sc.plan(re).cli!.args.includes("--order"), "the planner's plan, not the saved one");
+    assert.notEqual(sc.running(re), failed);
+  });
+
   it("a reorder leaving out a patch the order dropped gives no edit for it: the rewrite would refuse one for a commit it isn't given", () => {
     const sc = workList([group("ka", "a/test_a.js", "boom", 3), group("kb", "a/test_b.js", "bang", 1), group("kc", "a/test_c.js", "crash", 2)]);
     for (const i of ["i-test-a", "i-test-b", "i-test-c"]) investigating(sc, i);

@@ -689,6 +689,13 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
         done(false, `${job.name}${job.item ? ` of ${itemName(job.item)}` : ""} is still running: retry it once it's done`);
         break;
       }
+      // A script (a stack rewrite, an import) is made again by the planner from what it has now, not from its saved plan,
+      // which made it fail maybe (a planner fixed since). A try push runs its saved plan: its dry run was approved.
+      if (job.kind === "script" && !isPushJob(job)) {
+        for (const key of [`reopen:${c.job}`, `failed:${c.job}`, `stopped:${c.job}`]) if (key.startsWith("reopen:") || s.needsUser.some((n) => n.key === key)) ev({ type: "user-done", key });
+        done(true, c.cmd === "retry-job" ? c.reason : undefined);
+        break;
+      }
       // The same plan through the same path, so a dry run still adds --dry-run (or refuses).
       // Its first run's plan, from its prompt: a retry's own plan resumes.
       const fresh = (view.byKey.get(job.purpose.key) ?? []).map((j) => ctx.plan(j.job)).find((p) => p?.agent && !p.agent.resume);

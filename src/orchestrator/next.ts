@@ -965,6 +965,13 @@ class Planner {
       if (again) this.start(key, again);
       return undefined;
     }
+    // A script you retried after it failed: made again from what the planner has now (its saved plan, when it has no
+    // other), however many times it failed.
+    if (last.kind === "script" && this.view.done.has(`reopen:${last.job}`)) {
+      const again = make?.() ?? this.ctx.plan?.(last.job);
+      if (again) this.start(key, { ...again, purpose: { ...again.purpose } });
+      return undefined;
+    }
     // The branch is read first (submitted()); the job is made again from what it has, under another key.
     if (last.end.error?.includes(BRANCH_MOVED)) return undefined;
     // It couldn't start (its directory gone: a freed worktree): made again from what it has now, when that runs
