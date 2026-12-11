@@ -3646,7 +3646,7 @@ describe("6. verify on try", () => {
     assert.equal(sc.state().items["i-test-a"].state, "in stack");
   });
 
-  it("a failure already on central becomes a work item when the pushes carry your commits (tryWith)", () => {
+  it("a failure already on central becomes a work item when the request asks for those (fixCentralFailures), not for carrying your commits (tryWith) alone", () => {
     const sc = stacked();
     const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
     sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
@@ -3663,6 +3663,9 @@ describe("6. verify on try", () => {
     sc.settle();
     sc.add({ type: "config-set", request: ID, config: { ...sc.state().config, tryWith: "abc" } } as EventInput);
     sc.complete(`triage:${push}:final:v2`, { report: { cells: [{ test: "z/test_z.js", config: "linux", verdict: "pre-existing", evidence: "fails on central too" }], feedback: [] } });
+    sc.settle();
+    assert.equal(Object.values(sc.state().items).find((i) => i.group.tests.includes("z/test_z.js")), undefined);
+    sc.add({ type: "config-set", request: ID, config: { ...sc.state().config, fixCentralFailures: true } } as EventInput);
     sc.settle();
     assert.equal(Object.values(sc.state().items).find((i) => i.group.tests.includes("z/test_z.js"))?.group.message, "fails on central too");
   });
@@ -3700,7 +3703,7 @@ describe("6. verify on try", () => {
       { test: "y/test_y.js", config: "linux", verdict: "still failing", evidence: "not on central" },
       { test: "x/test_x.js", config: "linux", verdict: "pre-existing", evidence: "on central, every run here" },
     ];
-    const sc = triagedUnderTryWith({}, rows, cells);
+    const sc = triagedUnderTryWith({ fixCentralFailures: true }, rows, cells);
     const tests = Object.values(sc.state().items).flatMap((i) => i.group.tests).filter((t) => !t.startsWith("a/"));
     assert.deepEqual(tests, ["x/test_x.js"], "only the one failing every run under the request's commits");
     assert.ok(sc.state().notes.some((n) => /y\/test_y\.js failed on push .*, then passed on rerun: an intermittent failure/.test(n.text)));

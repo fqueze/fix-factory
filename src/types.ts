@@ -716,7 +716,7 @@ export interface RouteRequestReport {
   folder?: string;
   rev?: string;
   title?: string;
-  config?: { folders: string[]; tests: string[]; platforms: string[]; constraints: string[]; ignoreFailures?: string[]; excludePaths?: string[]; withPushCommits?: boolean };
+  config?: { folders: string[]; tests: string[]; platforms: string[]; constraints: string[]; ignoreFailures?: string[]; excludePaths?: string[]; withPushCommits?: boolean; fixCentralFailures?: boolean };
   questions?: string[];
   feedback: Feedback[];
 }

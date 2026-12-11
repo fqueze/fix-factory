@@ -1896,9 +1896,9 @@ class Planner {
   }
 
   // A test try found failing that no patch reaches gets a work item; one failing on central too as well, in a burndown
-  // for its folder's tests (burning that flakiness down is what the request is for), and in a request whose pushes
-  // carry your commits (tryWith): what fails under what they change (strace, a slower disk), rarely on central, is
-  // what it's for. Not a test with an item already (one you handed back stays handed back).
+  // for its folder's tests (burning that flakiness down is what the request is for), and in a request whose text asks
+  // for those (config fixCentralFailures): what fails under what its push's commits change (strace, a slower disk),
+  // rarely on central, is what it's for. Not a test with an item already (one you handed back stays handed back).
   // Of a push given for several folders, only this one's tests.
   // A test failing only in some of its runs in a push of the request's own (its every failing job passed on rerun) is
   // intermittent: a work item only in a flakiness burndown, burning those down being what it's for. Elsewhere it's
@@ -1918,7 +1918,7 @@ class Planner {
   private itemsFromTriage(report: TriageTryReport, push: PushId, rows: TryRow[], onlyOurs = false): void {
     const tests = this.knownTests();
     const ours = (test: string) => this.s.kind === "burndown" && this.s.folder !== undefined && test.startsWith(`${this.s.folder}/`);
-    const centralToo = (test: string) => ours(test) || (this.s.kind !== "burndown" && typeof this.s.config.tryWith === "string");
+    const centralToo = (test: string) => ours(test) || (this.s.kind !== "burndown" && this.s.config.fixCentralFailures === true);
     for (const c of report.cells) {
       if (!(c.verdict === "still failing" || (c.verdict === "pre-existing" && c.test && centralToo(c.test))) || c.patch || !c.test || tests.has(c.test)) continue;
       if (onlyOurs && !ours(c.test)) continue;
