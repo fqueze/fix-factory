@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -112,6 +112,21 @@ test("tailEvents starts before the request exists, then delivers each new batch"
     assert.equal(t.got[1].offset, readFileSync(eventsPath(dir, "r1")).length);
   } finally {
     t.stop();
+  }
+});
+
+test("tailEvents reads a file rewritten shorter again from the start", async () => {
+  appendEvent(dir, { type: "note", request: "r1", text: "one" });
+  appendEvent(dir, { type: "note", request: "r1", text: "junk" });
+  const rewrites: string[][] = [];
+  const stop = tailEvents(dir, "r1", readFileSync(eventsPath(dir, "r1")).length, () => {}, { pollMs: 20, onRewrite: (events) => rewrites.push(events.map((e) => (e as Extract<Event, { type: "note" }>).text)) });
+  try {
+    writeFileSync(eventsPath(dir, "r1"), readFileSync(eventsPath(dir, "r1"), "utf8").split("\n")[0] + "\n");
+    const deadline = Date.now() + 5000;
+    while (rewrites.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(rewrites, [["one"]]);
+  } finally {
+    stop();
   }
 });
 

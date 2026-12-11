@@ -149,7 +149,13 @@ export class StateDirSource implements StateSource {
         tracked.events.push(...more);
         this.refold(id, tracked);
       },
-      { pollMs: this.pollMs },
+      {
+        pollMs: this.pollMs,
+        onRewrite: (all) => {
+          tracked.events = all;
+          this.refold(id, tracked);
+        },
+      },
     );
   }
 

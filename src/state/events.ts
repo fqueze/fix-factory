@@ -1,5 +1,5 @@
 // requests/<requestId>/events.jsonl: append, read, list and tail.
-import { existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { Event, Iso, RequestId } from "../types.ts";
 import { appendJsonLine, checkId, readJsonLinesFrom } from "./jsonl.ts";
@@ -62,13 +62,14 @@ export function listRequests(stateDir: string): RequestId[] {
 
 // Calls onEvents with each batch of new complete events after fromOffset. fs.watch
 // gives quick updates; polling covers filesystems where it misses changes, and the
-// request directory not existing yet. Returns a stop function.
+// request directory not existing yet. A file shorter than what was read (rewritten by hand, its junk taken out) is
+// read again from the start, every event given to onRewrite. Returns a stop function.
 export function tailEvents(
   stateDir: string,
   requestId: RequestId,
   fromOffset: number,
   onEvents: (events: Event[], offset: number) => void,
-  opts: { pollMs?: number } = {},
+  opts: { pollMs?: number; onRewrite?: (events: Event[], offset: number) => void } = {},
 ): () => void {
   checkId(requestId, "request id");
   const dir = join(stateDir, "requests", requestId);
@@ -78,6 +79,12 @@ export function tailEvents(
 
   const check = () => {
     if (stopped) return;
+    if (opts.onRewrite && existsSync(eventsPath(stateDir, requestId)) && statSync(eventsPath(stateDir, requestId)).size < offset) {
+      const all = readEventsFrom(stateDir, requestId, 0);
+      offset = all.offset;
+      opts.onRewrite(all.events, offset);
+      return;
+    }
     const r = readEventsFrom(stateDir, requestId, offset);
     if (r.offset !== offset) {
       offset = r.offset;
