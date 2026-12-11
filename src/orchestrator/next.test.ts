@@ -5111,6 +5111,29 @@ describe("10. backouts", () => {
     return sc;
   }
 
+  it("a backout whose patches landed again before the sheriff said why is over: the request stays done, Bugzilla no longer asked", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("published") });
+    sc.settle();
+    sc.now += 4 * 3_600_000;
+    sc.settle();
+    const poll = () => sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("poll:"))!.purpose.key;
+    sc.complete(poll(), { output: polled("accepted") });
+    sc.settle();
+    assert.equal(sc.state().step, "landing");
+    // Relanded, Bugzilla never having said why.
+    for (const j of sc.view().jobs.filter((x) => !x.end && x.purpose.key.startsWith("backout-reason:"))) sc.complete(j.purpose.key, { output: [] });
+    sc.now += 4 * 3_600_000;
+    sc.settle();
+    sc.complete(poll(), { output: polled("published") });
+    sc.settle();
+    assert.equal(sc.state().step, "done");
+    const steps = sc.events.filter((e) => e.type === "step").length;
+    sc.now += 3_600_000;
+    assert.ok(!sc.settle().some((k) => k.startsWith("backout-reason:")));
+    assert.equal(sc.events.filter((e) => e.type === "step").length, steps, "no step back and forth");
+  });
+
   it("puts a backed out patch that had left the stack back at its bottom", () => {
     const sc = inReview();
     const { id, ...st } = sc.state().stacks.root;

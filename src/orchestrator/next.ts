@@ -5438,6 +5438,9 @@ class Planner {
     for (const [pid, at] of Object.entries(this.s.reopened)) {
       const p = this.s.patches[pid];
       if (!p || p.bug === null || this.s.backouts[pid]?.at === at) continue;
+      // Landed again since (the sheriff's reason never found): that backout is over. Else the request would go back to
+      // landing, and landing to done, on every pass.
+      if (landingState(this.s, p).landed && (this.s.landedAt[p.id] ?? "") > at) continue;
       if (this.s.step === "done") this.setStep("landing");
       // What the same backout took: the revisions reopened with it.
       const taken = Object.entries(this.s.reopened)
