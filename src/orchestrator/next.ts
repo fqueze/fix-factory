@@ -5269,9 +5269,10 @@ class Planner {
 
   // After submission, fixes made since (tests you asked to fix, failures a push found) go on top of the stack once
   // reviewed, for you to submit; the step stays. Once on Phabricator, they wait for review like the others.
+  // Those the stack is to have: one that landed left it for good, though its author's worktree may still have it.
   private ownPatches(i: ItemView): PatchView[] {
     const author = this.authorReport(i.id);
-    return (author?.commits ?? []).map((_, n) => this.s.patches[patchAt(this.s, i.id, author!.job.job, n)]).filter((p) => p !== undefined);
+    return (author?.commits ?? []).map((_, n) => this.s.patches[patchAt(this.s, i.id, author!.job.job, n)]).filter((p) => p !== undefined && !this.s.landedAt[p.id]);
   }
 
   // An item of the stack with new commits not in it yet (in review, or waiting to be added) under ones that are: those

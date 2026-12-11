@@ -6743,6 +6743,34 @@ it("an addressed commit that conflicts on today's central goes to resolve-confli
     assert.ok(!next.some((k) => k.startsWith("review:")), "no critical review of the nits pass");
     assert.ok(next.some((k) => k.startsWith("rewrite-review:root:")), next.join(", "));
   });
+  it("an answer whose author still has its item's patch that landed since is resubmitted, not held for that patch to join the stack", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("needs-revision", [{ id: 7, author: "smaug", text: "Use waitForCondition", done: false, length: 1 }], "blocking") });
+    const [classify] = sc.settle();
+    sc.complete(classify, { report: { comments: [{ id: 7, kind: "change request", impliesChange: true }], feedback: [] } });
+    const [address] = sc.settle();
+    // Its first commit, an earlier patch of the item on its own revision, landed: its worktree, on older central, has it.
+    const job = sc.complete(address, { report: { state: "addressed", summary: "s", commits: [sha("6"), sha("7")], replies: [], feedback: [] } });
+    sc.settle();
+    sc.complete(`import:${job}`, {
+      output: [
+        { ...imported(sha("6"), "Bug 998 - Wait for it, r=smaug.", ["a/head.js"], 998)[0], revision: 102 },
+        { ...imported(sha("7"), "Bug 999 - Fix a, r=smaug.", ["a/test_a.js"], 999)[0], revision: 101 },
+      ],
+    });
+    let started = sc.settle();
+    const landed = Object.values(sc.state().patches).find((p) => p.sha === sha("6"))!;
+    sc.add({ type: "review-status", request: ID, patch: landed.id, revision: 102, status: "published", reviewers: [], comments: [], author: "me" });
+    for (let n = 0; n < 6; n++, started = sc.settle()) {
+      for (const k of started) {
+        if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
+        else if (k.startsWith("lint:") || k.startsWith("lint-reply:")) sc.complete(k, { output: lintOk });
+        else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+        else if (k.startsWith("test-plan:")) sc.complete(k, { report: { testPlan: "t", feedback: [] } });
+      }
+    }
+    assert.ok(sc.view().byKey.has(`rewrite-review:root:${job}:v2`), [...sc.view().byKey.keys()].slice(-8).join(", "));
+  });
 });
 
 describe("9. changes after submission", () => {
