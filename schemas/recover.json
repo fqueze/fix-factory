@@ -473,6 +473,35 @@
               "cmd": {
                 "type": "string",
                 "enum": [
+                  "land-before"
+                ]
+              },
+              "patch": {
+                "type": "string",
+                "description": "The patch id (p-…) to land first: it goes under `before` in the stack."
+              },
+              "before": {
+                "type": "string",
+                "description": "The patch id (p-…) it lands before."
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cmd",
+              "patch",
+              "before",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "cmd": {
+                "type": "string",
+                "enum": [
                   "add-item"
                 ]
               },

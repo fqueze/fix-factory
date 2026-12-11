@@ -464,6 +464,16 @@ describe("commands", () => {
     assert.equal(plan.agent?.vars?.test, "b/test_b.js");
   });
 
+  it("land-before puts a patch under another, refusing patches the request doesn't have", () => {
+    const sc = withPatch();
+    sc.add({ type: "patch", request: ID, patch: "p-b", item: "i-a", sha: sha("2"), worktree: "/wt/a", title: "Bug XXXXXXX - Mark it", bug: null });
+    sc.add({ type: "dep", request: ID, dep: { patch: "p-a", needs: "p-b", kind: "hard", reason: "doesn't apply without it", source: "textual" } });
+    run(sc, cmd({ cmd: "land-before", patch: "p-x", before: "p-a", reason: "r" }));
+    run(sc, cmd({ cmd: "land-before", patch: "p-a", before: "p-b", reason: "the user wants it first" }));
+    assert.deepEqual(executed(sc).map((e) => e.ok), [false, true]);
+    assert.deepEqual([sc.state().patches["p-a"].deps, sc.state().patches["p-b"].deps.map((d) => [d.needs, d.source])], [[], [["p-a", "user"]]]);
+  });
+
   it("resume-agent, set-state, redo-step, edit-config and shell", () => {
     const sc = withPatch();
     const resume = cmd({ cmd: "resume-agent", item: "i-a", message: "stop and report what you have", reason: "6 hours" });

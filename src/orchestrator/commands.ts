@@ -923,6 +923,17 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
       else ev({ type: "step", step: c.step });
       done(true, c.reason);
       break;
+    case "land-before": {
+      const [a, b] = [s.patches[c.patch], s.patches[c.before]];
+      if (!a || !b || a === b) {
+        done(false, `land-before names two different patches of this request: ${!a ? c.patch : !b ? c.before : "the same one twice"}`);
+        break;
+      }
+      // The stack is ordered again with it, its commits rebuilt in that order (resolve-conflict where one no longer applies).
+      ev({ type: "dep", dep: { patch: b.id, needs: a.id, kind: "hard", reason: `you asked for it to land first: ${c.reason}`, source: "user" } });
+      done(true, c.reason);
+      break;
+    }
     case "edit-config":
       ev({ type: "config-set", config: { ...s.config, ...c.config } });
       done(true, c.reason);
@@ -1049,7 +1060,7 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
   return effects;
 }
 
-const PLANNED = new Set<string>(["retry-job", "cancel-job", "resume-agent", "start-agent", "set-state", "redo-step", "edit-config", "shell", "hand-off", "split-request", "split-off", "move-groups", "fix-tests", "verify-stack", "add-item", "open-request"] satisfies PlannedCommand["cmd"][]);
+const PLANNED = new Set<string>(["retry-job", "cancel-job", "resume-agent", "start-agent", "set-state", "redo-step", "edit-config", "shell", "hand-off", "split-request", "split-off", "move-groups", "fix-tests", "verify-stack", "land-before", "add-item", "open-request"] satisfies PlannedCommand["cmd"][]);
 
 export const STOPPED = "stopped by you";
 

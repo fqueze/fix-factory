@@ -360,6 +360,7 @@ export const COMMAND_LABELS: Record<Command["cmd"], string> = {
   "file-finding": "a finding's bug number",
   "send-findings": "findings sent to another request",
   "verify-stack": "try push of the stack",
+  "land-before": "stack order",
   "follow-up": "leave as a follow-up",
   "accept-review": "accept as reviewed",
   "allow-push": "one try push allowed",

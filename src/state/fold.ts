@@ -414,6 +414,8 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
           const list = (deps.get(e.dep.patch) ?? []).filter((d) => d.needs !== e.dep.needs);
           list.push(e.dep);
           deps.set(e.dep.patch, list);
+          // An order you asked for replaces the one you asked for before.
+          if (e.dep.source === "user" && deps.has(e.dep.needs)) deps.set(e.dep.needs, deps.get(e.dep.needs)!.filter((d) => !(d.source === "user" && targetOf(d.needs) === e.dep.patch)));
           break;
         }
         case "dep-removed": {
@@ -590,11 +592,14 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
 
   // What the events say all together, computed again each time from what apply() gathered.
   const state = (): RequestState => {
+    // The order you asked for (land-before) stands over any dep saying the reverse: a textual one only says where the
+    // stack's commits were built, on the order it had.
+    const yours = new Set([...deps.values()].flat().filter((d) => d.source === "user" && d.kind === "hard").map((d) => `${d.patch} ${targetOf(d.needs)}`));
     for (const p of Object.values(s.patches)) {
       const resolved = new Map<string, Dep>();
       for (const d of deps.get(p.id) ?? []) {
         const needs = targetOf(d.needs);
-        if (needs !== p.id) resolved.set(needs, { ...d, needs, reported: d.needs });
+        if (needs !== p.id && (d.source === "user" || !yours.has(`${needs} ${p.id}`))) resolved.set(needs, { ...d, needs, reported: d.needs });
       }
       p.deps = [...resolved.values()];
       const review = reviews.get(p.id);

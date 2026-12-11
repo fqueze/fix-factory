@@ -560,6 +560,8 @@ function plannedText(c: PlannedCommand, r: RequestState): string {
       return `make a new request of: “${c.text}”`;
     case "verify-stack":
       return "push the stack to try as it stands, for your approval, without going back a step";
+    case "land-before":
+      return `put ${patchLabel(r, c.patch)} under ${patchLabel(r, c.before)} in the stack, to land first`;
     case "move-groups":
       return `move ${c.groups.map((g) => itemLabel(r, g.item)).join(", ")} to ${c.to}`;
   }
@@ -591,6 +593,11 @@ function jobName(r: RequestState, id: string): string {
 // What you told the factory, on one line; the full text in the title.
 export function youSaid(text: string): Html {
   return html`<span class="why clamp1" title="${text}">${text}</span>`;
+}
+
+function patchLabel(r: RequestState, patch: string): string {
+  const p = r.patches[patch];
+  return p ? (p.revision !== undefined ? `D${p.revision}` : `“${p.title}”`) : patch;
 }
 
 function itemLabel(r: RequestState, item: string): string {

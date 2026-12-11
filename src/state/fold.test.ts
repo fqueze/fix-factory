@@ -511,6 +511,16 @@ test("a dep removed for good stays removed when its agent reports it again", () 
   assert.deepEqual(s.patches.p1.deps, []);
 });
 
+test("the order you asked for stands over a dep saying the reverse, and a later one replaces it", () => {
+  const patches = [ev({ type: "patch", patch: "p1", sha: "a", worktree: "/wt", title: "Bug 1 - x", bug: 1 }), ev({ type: "patch", patch: "p2", sha: "b", worktree: "/wt", title: "Bug 2 - y", bug: 2 })];
+  const textual = ev({ type: "dep", dep: { patch: "p1", needs: "p2", kind: "hard", reason: "doesn't apply without it", source: "textual" } });
+  const yours = ev({ type: "dep", dep: { patch: "p2", needs: "p1", kind: "hard", reason: "you asked", source: "user" } });
+  let s = fold(...patches, textual, yours, textual);
+  assert.deepEqual([s.patches.p1.deps, s.patches.p2.deps.map((d) => d.needs)], [[], ["p1"]]);
+  s = fold(...patches, textual, yours, ev({ type: "dep", dep: { patch: "p1", needs: "p2", kind: "hard", reason: "you asked", source: "user" } }));
+  assert.deepEqual([s.patches.p1.deps.map((d) => d.source), s.patches.p2.deps], [["user"], []]);
+});
+
 test("a dep its author reported by sha and title is removed by the patch it names", () => {
   const dep = { patch: "p1", needs: "a080daa003ca (DEBUG - Deadlock one in content processes)", kind: "hard", reason: "r", source: "agent" } as const;
   const s = fold(
