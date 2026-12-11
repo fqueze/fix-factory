@@ -509,12 +509,27 @@ describe("one fixture per step of docs/MVP.md", () => {
     );
     const row = rowOf(renderRequest(r, ctx, true).value, "item-i-idle");
     const ask = row.slice(row.indexOf('<div class="ask-you">'));
-    assert.match(ask, /^<div class="ask-you"><p>Critical review failed:<\/p><div class="md"><p>API error<\/p><\/div><p>Retry it, or close it \(if you took care of it yourself\)\.<\/p>/);
+    assert.match(ask, /^<div class="ask-you"><p>Critical review failed:<\/p><div class="md"><p>API error<\/p><\/div><p>Retry it, dismiss this, or close it \(if you took care of it yourself\)\.<\/p>/);
     assert.match(ask, /title="Runs critical review again">Retry</);
     assert.doesNotMatch(ask, /Its author|Resume/);
     assert.ok(!ask.includes(cmd({ cmd: "continue", request: D, item: "i-idle" })), "its author has nothing to do with it");
     assert.ok(ask.includes(cmd({ cmd: "hand-back", request: D, item: "i-idle" })));
     assert.match(ask, /<div class="ask-more" data-key="note:odd"><p><b>Also: Something odd<\/b><\/p><div class="md"><p>look at it<\/p><\/div><div class="jobctl"><button[^>]*copyflag[^>]*>⧉<\/button><form[^]*?>Dismiss<\/button>/, "the second ⚑ with its own buttons: a note isn't a take-it");
+  });
+
+  it("an author that stopped on an item whose patch is on Phabricator says the patch stays as it is, and can be dismissed", () => {
+    const D = "r-20261015-downloads-stuck";
+    const r = structuredClone(get(D));
+    r.jobs["j-blocked"] = { ...r.jobs["j-author-slow"], job: "j-blocked", exitCode: 0, endedAt: "2026-10-15T08:00:00.000Z" };
+    r.items["i-slow"].jobs.push("j-blocked");
+    r.patches["p-slow"] = { ...Object.values(r.patches)[0], id: "p-slow", item: "i-slow", revision: 350624 };
+    r.needsUser = [...r.needsUser.filter((n) => n.item !== "i-slow"), { key: "failed:j-blocked", action: "The author is blocked", detail: "No way to answer the last comment.", job: "j-blocked", item: "i-slow", since: r.createdAt }];
+    const row = rowOf(renderRequest(r, ctx, true).value, "patch-p-slow");
+    const ask = row.slice(row.indexOf('<div class="ask-you">'));
+    assert.match(ask, /^<div class="ask-you"><p>Its author stopped, D350624 as it was:<\/p>/);
+    assert.match(ask, /or dismiss this to keep it as it is\./);
+    assert.doesNotMatch(ask, /without a fix/);
+    assert.ok(ask.includes(cmd({ cmd: "dismiss", key: "failed:j-blocked", request: D })));
   });
 
   it("asks whether to keep the skip-ifs whose tests still fail, with Keep them and the talk box", () => {

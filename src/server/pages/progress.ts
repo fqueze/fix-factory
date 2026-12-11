@@ -183,9 +183,15 @@ export function flagAsk(r: RequestState, i: ItemView, n: NeedsUser, ctx: RenderC
       if (isAuthorJob(job) && untakenFix(r, i.id, n)) {
         return html`<p>Its author couldn't reproduce the failure, but committed a fix:</p>${detail}<p>Take its patch as it is (critical review is told you took it without a reproduction), resume it where it stopped, tell it what to do, or close it (if you took care of it yourself).</p>`;
       }
-      return isAuthorJob(job)
-        ? html`<p>Its author stopped without a fix:</p>${detail}<p>Resume it where it stopped, tell it what to do, or close it (if you took care of it yourself).</p>`
-        : html`<p>${jobNoun(job.name).replace(/^./, (c) => c.toUpperCase())} failed:</p>${detail}<p>Retry it, or close it (if you took care of it yourself).</p>`;
+      if (isAuthorJob(job)) {
+        // Its patch, if it has one, stays as it is: on Phabricator, or in the stack.
+        const patches = Object.values(r.patches).filter((p) => p.item === i.id && !isDropped(r, p));
+        const names = patches.map((p) => (p.revision !== undefined ? `D${p.revision}` : "its patch")).filter((x, k, all) => all.indexOf(x) === k);
+        return patches.length
+          ? html`<p>Its author stopped, ${names.join(", ")} as ${patches.length > 1 ? "they were" : "it was"}:</p>${detail}<p>Resume it where it stopped, tell it what to do, or dismiss this to keep ${patches.length > 1 ? "them" : "it"} as ${patches.length > 1 ? "they are" : "it is"}.</p>`
+          : html`<p>Its author stopped without a fix:</p>${detail}<p>Resume it where it stopped, tell it what to do, or close it (if you took care of it yourself).</p>`;
+      }
+      return html`<p>${jobNoun(job.name).replace(/^./, (c) => c.toUpperCase())} failed:</p>${detail}<p>Retry it, dismiss this, or close it (if you took care of it yourself).</p>`;
     case "question":
       return html`<p>Its author leaves this to you:</p>${detail}<p>Answer it (its author gets your answer), go ahead with its patch as it is, or close it (if you took care of it yourself).</p>`;
     case "disagrees":
