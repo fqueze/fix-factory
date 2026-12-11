@@ -2064,7 +2064,7 @@ function stacked(reportA?: object, config?: Record<string, unknown>, before?: (s
   sc.settle();
   sc.complete(keyOf(sc, `order:root:${hash}:`), { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
   sc.settle();
-  sc.complete(keyOf(sc, `reorder:root:${hash}:`), { output: { mapping: { [sha("b")]: sha("c"), [sha("a")]: sha("d") } } });
+  sc.complete(keyOf(sc, `reorder:root:${hash}:`), { output: { mapping: { [sha("2")]: sha("c"), [sha("1")]: sha("d") } } });
   sc.settle();
   sc.complete(keyOf(sc, `review-stack:root:${hash}:`), { report: { findings: [], addDeps: [], removeDeps: [], feedback: [] } });
   sc.settle();
@@ -2103,9 +2103,36 @@ describe("5. a patch that landed while the stack was being built", () => {
     sc.settle();
     sc.complete(keyOf(sc, `order:root:${hash}:`), { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
     sc.settle();
-    sc.complete(keyOf(sc, `reorder:root:${hash}:`), { output: { mapping: { [sha("a")]: sha("d") }, empty: [sha("b")] } });
+    sc.complete(keyOf(sc, `reorder:root:${hash}:`), { output: { mapping: { [sha("1")]: sha("d") }, empty: [sha("2")] } });
     sc.settle();
     assert.deepEqual(sc.state().stacks.root.order, ["p-test-a"]);
+  });
+
+  it("a reorder leaving out a patch the order dropped gives no edit for it: the rewrite would refuse one for a commit it isn't given", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom", 3), group("kb", "a/test_b.js", "bang", 1), group("kc", "a/test_c.js", "crash", 2)]);
+    for (const i of ["i-test-a", "i-test-b", "i-test-c"]) investigating(sc, i);
+    reviewed(sc, "i-test-a", sha("1"), "a/test_a.js");
+    reviewed(sc, "i-test-b", sha("2"), "a/test_b.js", { title: "Bug 22 - Fix test_b, r=smaug.", bug: 22 });
+    reviewed(sc, "i-test-c", sha("3"), "a/test_c.js");
+    sc.complete("wt:root", { output: { name: `${ID}-root`, path: `/wt/${ID}-root`, branch: `${ID}-root` } });
+    sc.settle();
+    const key = sc.view().jobs.find((j) => j.purpose.what === "assemble")!.purpose.key;
+    const newShas: Record<string, string> = { [sha("1")]: sha("a"), [sha("2")]: sha("b"), [sha("3")]: sha("c") };
+    const order = sc.plan(key).cli!.args.filter((a) => a in newShas);
+    sc.complete(key, { output: { branch: `${ID}-root`, commits: order.map((x) => ({ sha: x, newSha: newShas[x] })), skipped: [], empty: [] } });
+    sc.settle();
+    const hash = key.split(":")[2];
+    sc.complete(`deps:root:${hash}`, { output: [] });
+    for (const [p, x] of [["a", "1"], ["b", "2"], ["c", "3"]]) sc.complete(`effort:p-test-${p}:${sha(x)}`, { report: { effort: 2, reason: "r", feedback: [] } });
+    sc.settle();
+    // test_b's patch (bug 22, an edit of its own) left the order; the other two swap.
+    const ranked = order.filter((x) => x !== sha("2")).reverse();
+    const pid = (x: string) => `p-test-${{ [sha("1")]: "a", [sha("3")]: "c" }[x]}`;
+    sc.complete(keyOf(sc, `order:root:${hash}:`), { output: { order: ranked.map(pid), flippedSoftDeps: [] } });
+    sc.settle();
+    const re = sc.plan(keyOf(sc, `reorder:root:${hash}:`));
+    assert.equal(re.cli!.args[re.cli!.args.indexOf("--order") + 1], ranked.join(","));
+    assert.ok(!Object.keys(JSON.parse(re.files![0].content)).includes(sha("2")));
   });
 });
 
@@ -2755,7 +2782,7 @@ describe("4. author reports", () => {
 });
 
 describe("5. stack", () => {
-  it("a reorder whose commit doesn't apply in its new place has resolve-conflict resolve it, then puts the rest on top", () => {
+  it("a reorder, from its authors' commits, whose commit doesn't apply in its new place has resolve-conflict resolve it, then is made again with that resolution", () => {
     const sc = twoReviewed();
     sc.complete("wt:root", { output: { name: `${ID}-root`, path: `/wt/${ID}-root`, branch: `${ID}-root` } });
     const [assemble] = sc.settle();
@@ -2769,12 +2796,21 @@ describe("5. stack", () => {
     sc.complete(ord, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
     const [re] = sc.settle();
     assert.equal(re, `re${ord}`);
-    assert.ok(sc.plan(re).cli?.args.includes("--leave-conflict"));
+    const args = sc.plan(re).cli!.args;
+    assert.ok(args.includes("--leave-conflict"));
+    // Its authors' commits, each keeping the stack's commit of it to pick first.
+    assert.equal(args[args.indexOf("--order") + 1], `${sha("2")},${sha("1")}`);
+    const edits = JSON.parse(sc.plan(re).files![0].content);
+    assert.deepEqual([edits[sha("1")].current, edits[sha("2")].current, edits[sha("2")].bug], [sha("a"), sha("b"), 22]);
     // test_b's commit applies first; test_a's doesn't on top of it.
-    sc.complete(re, { output: { mapping: { [sha("b")]: sha("c") }, conflict: { sha: sha("a"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
+    sc.complete(re, { output: { mapping: { [sha("2")]: sha("c") }, conflict: { sha: sha("1"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
     const [resolve] = sc.settle();
-    assert.match(resolve, new RegExp(`^resolve:root:${hash}:[0-9a-f]{6}:${sha("a")}$`));
+    assert.match(resolve, new RegExp(`^resolve:root:${hash}:[0-9a-f]{6}:${sha("1")}$`));
     sc.complete(resolve, { report: { state: "resolved", commit: sha("d"), explanation: "kept both lines", feedback: [] } });
+    const [again] = sc.settle();
+    assert.equal(again, `${re}:resolved-${sha("1").slice(0, 12)}`);
+    assert.equal(JSON.parse(sc.plan(again).files![0].content)[sha("1")].resolved, sha("d"));
+    sc.complete(again, { output: { mapping: { [sha("2")]: sha("c"), [sha("1")]: sha("d") } } });
     sc.settle();
     assert.deepEqual(sc.state().stacks.root.order, ["p-test-b", "p-test-a"]);
     assert.deepEqual([sc.state().patches["p-test-b"].sha, sc.state().patches["p-test-a"].sha], [sha("c"), sha("d")]);
@@ -2794,7 +2830,7 @@ describe("5. stack", () => {
     const [ord] = sc.settle();
     sc.complete(ord, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
     const [re] = sc.settle();
-    sc.complete(re, { output: { mapping: { [sha("b")]: sha("c") }, conflict: { sha: sha("a"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
+    sc.complete(re, { output: { mapping: { [sha("2")]: sha("c") }, conflict: { sha: sha("1"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
     const [resolve] = sc.settle();
     sc.complete(resolve, { report: { state: "already fixed", commit: sha("e"), explanation: "landed as e", feedback: [] } });
     const [abort] = sc.settle();
@@ -2815,7 +2851,7 @@ describe("5. stack", () => {
     const ord = sc.settle().find((k) => k.startsWith(`order:root:${hash}:`))!;
     sc.complete(ord, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [] } });
     const re = sc.settle().find((k) => k.startsWith(`reorder:root:${hash}:`))!;
-    sc.complete(re, { output: { mapping: { [sha("d")]: sha("g") }, conflict: { sha: sha("c"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
+    sc.complete(re, { output: { mapping: { [sha("1")]: sha("g") }, conflict: { sha: sha("2"), files: ["a/test.toml"] }, remaining: [], conflictLeft: true } });
     const resolve = sc.settle().find((k) => k.startsWith("resolve:"))!;
     sc.complete(resolve, { report: { state: "already fixed", commit: sha("e"), explanation: "landed as e", feedback: [] } });
     const started = sc.settle();
@@ -2849,8 +2885,9 @@ describe("5. stack", () => {
     assert.deepEqual(input.patches, [{ id: "p-test-a", effort: 2, value: 3, testOnly: true, fix: "i-test-a", accepted: false, commentsAddressed: true }, { id: "p-test-b", effort: 1, value: 1, testOnly: true, fix: "i-test-b", accepted: false, commentsAddressed: true }]);
     sc.complete(ord, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [] } });
     assert.deepEqual(sc.settle(), [`re${ord}`]);
-    assert.deepEqual(sc.plan(`re${ord}`).cli?.args.slice(-2), ["--order", `${sha("b")},${sha("a")}`]);
-    sc.complete(`re${ord}`, { output: { mapping: { [sha("b")]: sha("c"), [sha("a")]: sha("d") } } });
+    const args = sc.plan(`re${ord}`).cli!.args;
+    assert.equal(args[args.indexOf("--order") + 1], `${sha("2")},${sha("1")}`);
+    sc.complete(`re${ord}`, { output: { mapping: { [sha("2")]: sha("c"), [sha("1")]: sha("d") } } });
     assert.deepEqual(sc.settle(), [keyOf(sc, `review-stack:root:${hash}:`)]);
     assert.deepEqual(sc.state().stacks.root.order, ["p-test-b", "p-test-a"]);
     assert.equal(sc.state().patches["p-test-b"].sha, sha("c"));
@@ -4403,7 +4440,8 @@ describe("8. submit", () => {
     sc.complete(ord, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [] } });
     const [re] = sc.settle();
     assert.equal(re, `re${ord}`);
-    assert.deepEqual(sc.plan(re).cli?.args.slice(-2), ["--order", `${sha("f")},${sha("e")}`]);
+    const args = sc.plan(re).cli!.args;
+    assert.equal(args[args.indexOf("--order") + 1], `${sha("1")},${sha("2")}`);
   });
 
   it("doesn't order a stack again once a patch of it has a revision", () => {

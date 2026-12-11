@@ -85,12 +85,12 @@
   { "match": "^stack\\.ts deps ", "out": [] },
   { "match": "^stack\\.ts order ", "out": { "order": ["p-test-b", "p-test-a"], "flippedSoftDeps": [] } },
   {
-    "match": "^stack\\.ts rewrite --cwd \\S+ --base origin/main --branch (\\S+) --leave-conflict --order d{40},c{40}$",
+    "match": "^stack\\.ts rewrite --cwd \\S+ --base origin/main --branch (\\S+) --leave-conflict --order e{40},a{40} --edits \\S+$",
     "out": {
       "branch": "$1",
       "head": "ffffffffffffffffffffffffffffffffffffffff",
       "shas": ["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "ffffffffffffffffffffffffffffffffffffffff"],
-      "mapping": { "dddddddddddddddddddddddddddddddddddddddd": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "cccccccccccccccccccccccccccccccccccccccc": "ffffffffffffffffffffffffffffffffffffffff" },
+      "mapping": { "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "ffffffffffffffffffffffffffffffffffffffff" },
       "dropped": [],
       "empty": [],
       "diffChanged": [],

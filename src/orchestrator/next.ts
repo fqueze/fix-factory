@@ -3119,8 +3119,9 @@ class Planner {
         .map((d) => ({ ...d, needs: this.depTarget(d.needs, inStack.map((x) => x.id)) })),
     };
     // Ordered again when what it's ordered by changes (an effort, a dep, how the factory ranks them: rank-v5, test-only
-    // fixes first, a fix by its hardest patch, its landed patches apart, a patch by its hard deps).
-    const oh = shortHash([JSON.stringify(orderInput), "rank-v5"]).slice(0, 6);
+    // fixes first, a fix by its hardest patch, its landed patches apart, a patch by its hard deps; v6: reordered from its
+    // authors' commits, not the stack's).
+    const oh = shortHash([JSON.stringify(orderInput), "rank-v6"]).slice(0, 6);
     const orderFile = dataPath(this.config, this.s.id, `order-${id}-${hash}-${oh}.json`);
     const ord = this.want(`order:${id}:${hash}:${oh}`, () =>
       this.cli("order", "stack.ts", ["order", orderFile], {
@@ -3142,28 +3143,39 @@ class Planner {
       // though summarized for this hash (reordered after).
       const ready = info.ready;
       info.ready = false;
+      // From its authors' commits, as an assembly is, each keeping what the stack's commit had (its bug, its Differential
+      // Revision): the stack's commit of one, built where it was, may not apply in its new place where its author's does.
       const reKey = `reorder:${id}:${hash}:${oh}`;
-      let re = this.want(reKey, () =>
-        this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", wt, "--base", this.config.baseRef, "--branch", info.branch, "--leave-conflict", "--order", ranked.map((pid) => this.s.patches[pid].sha).join(",")], {
-          cwd: wt,
-          purpose: { stack: id, patches: shaToPatch },
-        }),
-      );
+      const reorder = (k: string) => {
+        const file = dataPath(this.config, this.s.id, `edits-reorder-${id}-${shortHash([k])}.json`);
+        const srcs = ranked.map((pid) => info.patches.find((p) => p.id === pid)!.source);
+        // Only those of the order: a landed patch leaves it, and the rewrite refuses an edit for a commit it doesn't have.
+        const edits = Object.fromEntries(Object.entries(keptEdits).filter(([sha]) => srcs.includes(sha)));
+        const withEdits = Object.keys(edits).length > 0;
+        return this.want(k, () =>
+          this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", wt, "--base", this.config.baseRef, "--branch", info.branch, "--leave-conflict", "--order", srcs.join(","), ...(withEdits ? ["--edits", file] : [])], {
+            cwd: wt,
+            purpose: { stack: id, patches: patchesOf(srcs) },
+            files: withEdits ? [{ path: file, content: JSON.stringify(edits) + "\n" }] : [],
+          }),
+        );
+      };
+      let re = reorder(reKey);
       // A commit that doesn't apply in its new place (lines another patch now changes before it): resolve-conflict,
-      // then the rest on top, as when assembling.
+      // then the rewrite again, which picks that resolution for it.
       while (re) {
-        const o = this.out<{ conflict?: { sha: string; files: string[] }; remaining?: string[] }>(re);
+        const o = this.out<{ conflict?: { sha: string; files: string[] } }>(re);
         if (!o.conflict) break;
         const conflict = o.conflict;
         const short = conflict.sha.slice(0, 12);
         const res = this.wantAgent(after(`resolve:${id}:${hash}:${oh}:${conflict.sha}`, re), "resolve", "resolve-conflict", { sha: conflict.sha, base: info.branch, files: conflict.files.join(", ") }, {
           cwd: wt,
-          purpose: { stack: id, sha: conflict.sha, patches: { [short]: shaToPatch[short] } },
+          purpose: { stack: id, sha: conflict.sha, patches: patchesOf([conflict.sha]) },
         });
         if (!res) return;
         const r = this.rep<ResolveConflictReport>(res);
         if (r.state === "already fixed") {
-          this.covered(res, r, conflict.sha, this.s.patches[shaToPatch[short]].item!, wt, id);
+          this.covered(res, r, conflict.sha, sourceOf(conflict.sha).item!, wt, id);
           return;
         }
         if (r.state !== "resolved" || !r.commit) {
@@ -3172,14 +3184,7 @@ class Planner {
           this.raise(`failed:${res.job}`, { action: "Conflict while reordering the stack", detail: r.explanation.slice(0, 1500), job: res.job, stack: id });
           return;
         }
-        const remaining = o.remaining ?? [];
-        if (remaining.length === 0) break;
-        re = this.want(after(`${reKey}:after:${short}`, res), () =>
-          this.cli("assemble", "stack.ts", ["assemble", "--cwd", wt, "--branch", info.branch, "--leave-conflict", ...remaining], {
-            cwd: wt,
-            purpose: { stack: id, patches: Object.fromEntries(remaining.map((sha) => [sha.slice(0, 12), shaToPatch[sha.slice(0, 12)]])) },
-          }),
-        );
+        re = reorder(`${reKey}:resolved-${short}`);
       }
       if (!re) return;
       info.ready = ready;
@@ -3189,7 +3194,7 @@ class Planner {
     const landedOut = new Set(
       this.view.jobs.filter((j) => j.purpose.key.startsWith(`reorder:${id}:${hash}:`) && succeeded(j)).flatMap((j) => this.out<{ empty?: string[] }>(j).empty ?? []),
     );
-    const order = ranked.filter((pid) => !(landingState(this.s, this.s.patches[pid]).landed && among(landedOut, this.s.patches[pid].sha)));
+    const order = ranked.filter((pid) => !(landingState(this.s, this.s.patches[pid]).landed && [this.s.patches[pid].sha, info.patches.find((p) => p.id === pid)!.source].some((sha) => among(landedOut, sha))));
     if (!prev || prev.order.join() !== order.join() || prev.worktree !== wt || prev.branch !== info.branch) {
       this.event(this.ev("stack", { stack: id, folder: info.folder, branch: info.branch, worktree: wt, base: this.config.baseRef, order, ...(prev?.summary ? { summary: prev.summary } : {}) }));
       return;
