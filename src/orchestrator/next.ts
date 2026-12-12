@@ -5552,7 +5552,8 @@ class Planner {
     // At any step: a stack partly submitted (bugs still to file) has groups that landed.
     for (const item of Object.values(this.s.items)) {
       // Not one its fix dropped (abandoned on Phabricator): that one never lands.
-      const own = patches.filter((p) => p.item === item.id && !droppedPatch(this.s, p));
+      // One not submitted yet hasn't landed: the item waits for it.
+      const own = Object.values(this.s.patches).filter((p) => p.item === item.id && (p.revision !== undefined ? !droppedPatch(this.s, p) : !outOfLatestFix(this.s, p)));
       if (own.length > 0 && own.every(landed) && item.state !== "landed") this.setItem(item.id, "landed");
       // Backed out: it waits again.
       else if (item.state === "landed" && !own.every(landed)) this.setItem(item.id, "waiting for review");

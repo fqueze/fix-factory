@@ -7397,6 +7397,20 @@ describe("10. landing: adapting a soft dependency", () => {
   });
 });
 
+describe("10. landing: an item partly submitted", () => {
+  it("isn't landed while one of its patches isn't submitted yet, even once all its submitted ones landed", () => {
+    const sc = inReview();
+    sc.add({ type: "patch", request: ID, patch: "p-test-b-2", item: "i-test-b", sha: sha("9"), worktree: "/wt/b", title: "Bug XXXXXXX - More, r=x.", bug: null } as never);
+    sc.add({ type: "item-patches", request: ID, item: "i-test-b", job: "j-x", patches: ["p-test-b", "p-test-b-2"] });
+    const [d100, d101] = polled("accepted");
+    sc.complete("poll:0", { output: [{ ...d100, status: "published" }, { ...d101, status: "published" }] });
+    sc.settle();
+    const s = sc.state();
+    assert.equal(s.patches["p-test-b"].review?.status, "published");
+    assert.notEqual(s.items["i-test-b"].state, "landed");
+  });
+});
+
 describe("10. landing: worktrees", () => {
   it("a landed item's worktree goes 4 hours after it landed, while the request goes on", () => {
     const sc = inReview();
