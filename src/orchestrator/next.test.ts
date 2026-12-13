@@ -4301,6 +4301,8 @@ describe("6. verify on try, again", () => {
     assert.ok(sinceKey, "the stack's changes since its last push");
     assert.deepEqual(sc.plan(sinceKey).cli?.args.slice(0, 1), ["since"]);
     const p = Object.keys(sc.state().patches)[0];
+    const input = JSON.parse(String(sc.plan(sinceKey).files?.[0].content));
+    assert.equal(input.patches[0].shas[0], sc.state().patches[input.patches[0].id].sha, "each patch as the stack has it");
     sc.complete(sinceKey, { output: { changes: [{ patch: p, status: "changed", old: "a".repeat(40), new: "b".repeat(40), interdiff: { diff: "-old\n+new\n", method: "same-parent" } }], removed: [] } });
     assert.equal(sc.state().pushChanges.root.since, push);
     assert.match(sc.state().pushChanges.root.changes[0].interdiffFile!, /^requests\/.*interdiff-.*-since-/);

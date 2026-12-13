@@ -3646,9 +3646,10 @@ class Planner {
     const p = this.s.pushes[last];
     const dry = this.view.byKey.get(`dry-run:${last}`)!.find(succeeded)!;
     // What the next push holds: the stack's patches, not every commit its authors made (one not yet on the stack
-    // isn't pushed, and isn't a change since).
+    // isn't pushed, and isn't a change since). Each as the stack has it: its author's commit may sit on another base
+    // (central, without the patch under it in the stack), which would make the same change look changed.
     const order = this.s.stacks[info.id]?.order ?? [];
-    const patches = info.patches.filter((x) => order.includes(x.id)).map((x) => ({ id: x.id, title: this.s.patches[x.id].title, shas: [x.source, ...[...(this.s.patches[x.id].pastShas ?? [])].reverse()] }));
+    const patches = info.patches.filter((x) => order.includes(x.id)).map((x) => ({ id: x.id, title: this.s.patches[x.id].title, shas: [...new Set([this.s.patches[x.id].sha, x.source, ...[...(this.s.patches[x.id].pastShas ?? [])].reverse()])] }));
     // The commits that go on top of it again aren't gone.
     const withShas = this.tryWithBranch();
     const kept = [...this.debugGroups().flatMap((g) => g.commits), ...(withShas?.shas ?? [])];
