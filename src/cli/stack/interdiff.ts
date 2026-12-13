@@ -151,7 +151,9 @@ async function codeInterdiff(cwd: string, oldC: Awaited<ReturnType<typeof readCo
       }
     }
     const by2 = nearBy.size ? ` by ${[...nearBy].slice(0, 3).join("; ")}` : changedBy;
-    return { diff: `# the same change, but the new base changed lines next to it${by2}, so the old version's diff no longer applies: Lando would fail to apply what Phabricator has\n${near}`, method: "context-changed" };
+    // Only what Phabricator has is applied as it is: another old version is just the same change.
+    const why = asSent ? `, so the old version's diff no longer applies: Lando would fail to apply what Phabricator has` : `: the patch itself didn't change`;
+    return { diff: `# the same change, but the new base changed lines next to it${by2}${why}\n${near}`, method: "context-changed" };
   }
   return { diff: `# ${oldOnNew.files.join(", ")} conflicted with the new base, changed there${changedBy}: the old version against the new one, ignoring whitespace; a line starting with ~ changed only with the base, and a line the patch changes that the base changed too shows both changes\n${conflicted}${merged}`, method: "conflicts-resolved" };
 }

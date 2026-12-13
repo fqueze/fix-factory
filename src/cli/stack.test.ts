@@ -361,6 +361,8 @@ test("interdiff of a rebase that conflicts only because the base added a line wh
   assert.equal(r.method, "context-changed");
   assert.match(r.diff, /^# the same change, but the new base changed lines next to it by [0-9a-f]+ upstream, so the old version's diff no longer applies/);
   assert.match(r.diff, /^~\+upstream$/m, "what the base changed there, pale");
+  const unsent = await interdiff(repo.dir, old, neu);
+  assert.match(unsent.diff, /^# the same change, but the new base changed lines next to it by [0-9a-f]+ upstream: the patch itself didn't change$/m, "not sent: no Phabricator diff to apply");
 });
 
 test("interdiff of a conflicted file marks with ~ upstream's lines next to the patch's, not the patch's own", async (t) => {
