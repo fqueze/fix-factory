@@ -3557,6 +3557,10 @@ class Planner {
     const failuresFile = dataPath(this.config, this.s.id, `failures-${info.id}.json`);
     const initialFile = dataPath(this.config, this.s.id, "initial-pushes.json");
     const debug = this.debugGroups().flatMap((g) => g.commits);
+    // Their authors wait for a try run of their DEBUG commits: one is owed them even when no fix changed.
+    const repro = this.debugGroups().some((g) => g.item.id !== ANNOTATIONS_ITEM)
+      ? " The failures marked `toReproduce` aren't fixed yet: their authors wait for a try run of their `debugCommits`, on top of the stack, to reproduce them with more logging. Run each on the configs it failed on, with enough `--rebuild` to reproduce it at its rate, unless an earlier push of this stack already had those commits; this holds even when nothing else changed."
+      : "";
     const tryWith = typeof this.s.config.tryWith === "string" ? `:with-${this.s.config.tryWith.slice(0, 8)}` : "";
     const planKey = `plan:verify:${info.id}:${info.code}${e}${ask ? `:ask${ask.n}` : ""}${debug.length ? `:${shortHash(debug).slice(0, 6)}` : ""}${tryWith}`;
     // After an earlier push of the stack: what changed since, and what it claims to fix, before planning the next.
@@ -3570,7 +3574,7 @@ class Planner {
     let planned: ReturnType<Planner["planPushes"]>;
     for (let again = 0; ; again++) {
       planned = this.planPushes(again ? `${planKey}:again${again}` : planKey, {
-        goal: `verify the fixes of the ${info.folder ? `${info.folder} ` : ""}stack: every failure below should be gone, with no new one; run too what a patch's author says its verification needs (\`itsAuthorSays\`: jobs beyond its test's configs, a build)${ask ? `. The user asked for this push: “${ask.text}”` : asks.length ? `. The user asked for a push of the stack before it was verified, and this one answers it: “${asks.join("\n")}”` : ""}`,
+        goal: `verify the fixes of the ${info.folder ? `${info.folder} ` : ""}stack: every failure below should be gone, with no new one; run too what a patch's author says its verification needs (\`itsAuthorSays\`: jobs beyond its test's configs, a build).${repro}${ask ? ` The user asked for this push: “${ask.text}”` : asks.length ? ` The user asked for a push of the stack before it was verified, and this one answers it: “${asks.join("\n")}”` : ""}`,
         failuresFile,
         initialPushFile: initialFile,
         branch,

@@ -2396,6 +2396,7 @@ describe("4b. try repro", () => {
       ["p-test-b", undefined, undefined, ["a/test_b.js"]],
       [undefined, true, [sha("d")], ["a/test_a.js"]],
     ]);
+    assert.match(String(sc.plan(planKey).agent?.vars?.goal), /their authors wait for a try run of their `debugCommits`/, "owed a push even when no fix changed");
     sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
     const [dry] = sc.settle();
     const push = sc.purpose(dry).push!;
@@ -2579,6 +2580,7 @@ describe("4b. try repro", () => {
     const verify = sc.view().jobs.findLast((j) => j.purpose.key.startsWith("plan:verify:root:"))!;
     assert.equal(sc.plan(verify.purpose.key).agent?.vars?.branch, `${ID}-root`);
     assert.ok(!JSON.parse(sc.plan(verify.purpose.key).files![0].content).some((f: { toReproduce?: boolean }) => f.toReproduce));
+    assert.doesNotMatch(String(sc.plan(verify.purpose.key).agent?.vars?.goal), /toReproduce/);
     // A patch's author's word on what its verification needs goes with it.
     assert.equal(JSON.parse(sc.plan(verify.purpose.key).files![0].content).find((f: { patch?: string }) => f.patch === "p-test-b")?.itsAuthorSays, "v");
     sc.complete(`plan:debug:${h}`, { report: { pushes: [{ purpose: "repro", tryArgs: ["fuzzy", "-q", "mac xpcshell"], rebuild: 10 }], feedback: [] } });
