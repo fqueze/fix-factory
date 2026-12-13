@@ -10,7 +10,7 @@ import { groupLabel, isLandable, jobLabel, linkify, linkRequestText, pushStatus,
 import { renderOverview, renderRecentPushes, renderStrip } from "./overview.ts";
 import { IDLE, itemBucket, itemSentence, needsYouDetail, progressLine, requestProgress, runningSentence } from "./progress.ts";
 import { configTable, diff, lineDiff, parseConfig, nextPushLine, notStackedHead, renderRequest, requestSummary } from "./request.ts";
-import { flagText, mozPhabCommand } from "./actions.ts";
+import { approvePushControls, flagText, mozPhabCommand } from "./actions.ts";
 import { conversationOf, renderActivity } from "./activity.ts";
 import { ITEM_STATES } from "../commands.ts";
 
@@ -2171,6 +2171,19 @@ describe("a push after an earlier one of the stack", () => {
     const waiting = rowOf(renderRequest(r, { ...ctx, readData: () => "-old\n+new\n" }, true).value, "push-older");
     assert.match(waiting, /Changed since push .*<b>changed<\/b>: <a href="#patch-p-panel">/s);
     assert.doesNotMatch(waiting, /The regressions of push/);
+  });
+});
+
+describe("approving a push", () => {
+  it("says in Push anyway's tooltip which failures of the previous push nothing fixes", () => {
+    const r = structuredClone(get("r-20261005-newtab"));
+    r.pushes.prev = { id: "prev", purpose: "verify", command: [], number: 1 };
+    const next = { id: "next", purpose: "again", command: [], since: "prev", regressions: [{ failure: "timeout in test_x.html", status: "not fixed" as const, causedBy: "p-nimbus", how: "nothing" }, { failure: "fixed one", status: "fixed" as const, fixedBy: "p-panel", how: "h" }] };
+    const h = approvePushControls(r, [next], "/").value;
+    assert.match(h, /title="nothing fixes yet what push 1 showed:\n• timeout in test_x\.html \(from p-nimbus\)">Push anyway</);
+    assert.doesNotMatch(h, /fixed one/);
+    next.regressions[0].status = "fixed" as never;
+    assert.match(approvePushControls(r, [next], "/").value, /<button class="btn small primary">Approve</);
   });
 });
 

@@ -375,12 +375,17 @@ function findStack(r: RequestState, n: NeedsUser): StackView | undefined {
 // One button for these pushes; their commands and tasks are on their rows.
 export function approvePushControls(r: RequestState, pushes: PushView[], back: string): Html {
   // A push after regressions nothing fixes yet won't fix them: pushing is your call.
-  const anyway = pushes.some((p) => p.regressions?.some((g) => regressionStatus(r, g) === "not fixed"));
+  // Its tooltip says what "anyway" ignores: each push's failures from its stack's previous push that nothing fixes.
+  const unfixed = pushes.flatMap((p) => {
+    const list = (p.regressions ?? []).filter((g) => regressionStatus(r, g) === "not fixed");
+    return list.length ? [`${pushes.length > 1 ? `${p.title ?? p.id}: ` : ""}nothing fixes yet what ${p.since ? pushName(r, p.since) : "the previous push"} showed:\n${list.map((g) => `• ${g.failure}${g.causedBy ? ` (from ${g.causedBy})` : ""}`).join("\n")}`] : [];
+  });
+  const anyway = unfixed.length > 0;
   const label = anyway ? (pushes.length === 1 ? "Push anyway" : "Push all anyway") : pushes.length === 1 ? "Approve" : pushes.length === 2 ? "Approve both" : `Approve all ${pushes.length}`;
   return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields(
     pushes.map((p) => ({ cmd: "approve-push", request: r.id, push: p.id })),
     back,
-  )}<button class="btn small primary">${label}</button></form>`;
+  )}<button class="btn small primary"${anyway ? html` title="${unfixed.join("\n\n")}"` : null}>${label}</button></form>`;
 }
 
 // One box for both answers to a bug draft: a number sets the bug, anything else
