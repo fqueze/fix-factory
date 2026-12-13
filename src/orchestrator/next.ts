@@ -2088,6 +2088,8 @@ class Planner {
 
   resumeAuthor(item: ItemId, key: string, reason: string, message: string, state: ItemState = "investigating"): JobRecord | undefined {
     if (this.view.byKey.has(key)) return this.want(key);
+    // One you stopped waits for your Retry or Continue, which take down that ⚑.
+    if (this.s.needsUser.some((n) => n.key.startsWith("stopped:") && n.item === item)) return undefined;
     // A removed worktree comes back first.
     if (this.restoreWorktree(item)) return undefined;
     // Its own commit has no Differential Revision line (the stack's has): without the revision it can't read the reviews.
