@@ -778,20 +778,28 @@ class Planner {
           for (const { push } of had) for (const t of tests) wanted.set(push.id, (wanted.get(push.id) ?? new Set()).add(t));
           continue;
         }
-        const runsOf = had.map(({ push }) => (tests.length ? tests.map((t) => runs.get(push.id)!.get(t)) : undefined));
-        if (runsOf.some((r) => r?.includes(undefined))) continue;
+        const allRuns = had.map(({ push }) => (tests.length ? tests.map((t) => runs.get(push.id)!.get(t)) : undefined));
+        if (allRuns.some((r) => r?.includes(undefined))) continue;
+        // A push that ran none of its tests (one for another patch, that carried the stack) says nothing of it: its plan
+        // isn't written again for it.
+        const ran = allRuns.map((r) => r === undefined || r.some((t) => t!.configs.length > 0));
+        const allHad = [...had];
+        had.splice(0, had.length, ...allHad.filter((_, i) => ran[i]));
+        const runsOf = allRuns.filter((_, i) => ran[i]);
         // This version of it: its author's commit, and the factory's rebases and rewrites of it since (its bug in its
         // message, the stack reordered), which change its sha, not its code.
         const ownShas = this.versionShas(p.id);
-        const results = had.map(({ push, commits }, i) => ({
-          purpose: push.purpose,
-          rev: push.rev,
-          url: push.url,
-          result: push.result,
-          summary: push.summary,
-          ...(repro.some((x) => x.push.id === push.id) ? { reproduction: true } : asked.some((x) => x.push.id === push.id) ? { askedByItsAuthor: true } : { thisVersion: commits.some((c) => ownShas.some((x) => same(c, x))) }),
-          ...(runsOf[i] ? { runs: runsOf[i] as TestRuns[] } : {}),
-        }));
+        const resultsOf = (hs: typeof had, rs: typeof runsOf) =>
+          hs.map(({ push, commits }, i) => ({
+            purpose: push.purpose,
+            rev: push.rev,
+            url: push.url,
+            result: push.result,
+            summary: push.summary,
+            ...(repro.some((x) => x.push.id === push.id) ? { reproduction: true } : asked.some((x) => x.push.id === push.id) ? { askedByItsAuthor: true } : { thisVersion: commits.some((c) => ownShas.some((x) => same(c, x))) }),
+            ...(rs[i] ? { runs: rs[i] as TestRuns[] } : {}),
+          }));
+        const results = resultsOf(had, runsOf);
         // The Treeherder link of each job where its tests failed: a plan names the job a failure is in. Outside the key: a
         // plan isn't rewritten for them.
         const withFailedJobs = (x: (typeof results)[number], push: string) => {
@@ -814,9 +822,11 @@ class Planner {
         // retries-v1: and those saying there were no retries ("none on retry").
         // Keyed by the sha it had when written (thisVersion: the push had that very commit); written under any sha of this
         // version, it's current.
-        const keyAt = (sha: string) =>
-          `${version}${shortHash([JSON.stringify([inv, results.map((x, i) => ({ ...x, thisVersion: had[i].commits.some((c) => same(c, sha)) }))]), "passes-v1", "pushes-v2", "positive-v1", "runs-v1", ...(repro.length ? ["repro-v1"] : []), ...(asked.length ? ["asked-v1"] : []), ...(alsoFixes.length ? [JSON.stringify(alsoFixes)] : []), ...(NO_RETRIES.test(p.testPlan ?? "") ? ["retries-v1"] : [])]).slice(0, 8)}`;
+        const keyAt = (sha: string, hs = had, rs = runsOf) =>
+          `${version}${shortHash([JSON.stringify([inv, resultsOf(hs, rs).map((x, i) => ({ ...x, thisVersion: hs[i].commits.some((c) => same(c, sha)) }))]), "passes-v1", "pushes-v2", "positive-v1", "runs-v1", ...(repro.length ? ["repro-v1"] : []), ...(asked.length ? ["asked-v1"] : []), ...(alsoFixes.length ? [JSON.stringify(alsoFixes)] : []), ...(NO_RETRIES.test(p.testPlan ?? "") ? ["retries-v1"] : [])]).slice(0, 8)}`;
         if (ownShas.some((sha) => sha !== p.sha && this.view.byKey.get(keyAt(sha))?.some(succeeded))) continue;
+        // Written before such pushes were left out, with them: as current.
+        if (ran.includes(false) && this.view.byKey.get(keyAt(p.sha, allHad, allRuns))?.some(succeeded)) continue;
         const key = keyAt(p.sha);
         const investigationFile = dataPath(this.config, this.s.id, `test-plan-${p.id}-investigation.json`);
         const pushesFile = dataPath(this.config, this.s.id, `test-plan-${p.id}-pushes.json`);

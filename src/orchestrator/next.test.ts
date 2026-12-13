@@ -6433,6 +6433,25 @@ describe("9. review comments", () => {
     assert.deepEqual(pushesOf("p-test-b")[0].runs.map((r: { test: string }) => r.test), ["a/test_b.js"], "each plan gets its own tests' runs");
   });
 
+  it("leaves out of a test plan a push that carried its patch but ran none of its tests", () => {
+    const sc = stacked();
+    sc.testRuns.set("a/test_b.js", []);
+    const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
+    sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const [dry] = sc.settle();
+    const push = sc.purpose(dry).push!;
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: Object.values(sc.state().patches).map((p) => p.sha), warnings: [] } });
+    sc.add({ type: "user-done", request: ID, key: `approve-push:${push}` });
+    sc.add({ type: "try-pushed", request: ID, push, rev: "fed", url: "u" });
+    sc.add({ type: "try-finished", request: ID, push, result: "green", summary: "green" });
+    sc.settle();
+    sc.complete(`try-table:${push}:final`, { output: table() });
+    sc.settle();
+    const pushesOf = (pid: string) => JSON.parse(sc.plan(sc.view().jobs.findLast((j) => j.purpose.key.startsWith(`test-plan:${pid}:`))!.purpose.key).files![1].content);
+    assert.deepEqual(pushesOf("p-test-a").map((x: { rev: string }) => x.rev), ["fed"]);
+    assert.deepEqual(pushesOf("p-test-b"), [], "it ran none of test_b's tests");
+  });
+
   it("links a test plan's push to the jobs where its tests failed, the other failed jobs left out", () => {
     const sc = stacked();
     const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
