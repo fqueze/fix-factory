@@ -309,6 +309,20 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(h, /<li>❓ Should the next attempt use a debug build\?<\/li>/);
     assert.match(h, /placeholder="Answer it, or say what to change…"/);
   });
+  it("counts a working item once, however many patches it has, as the strip's list of what runs shows it", () => {
+    const r = structuredClone(get("r-20261005-newtab"));
+    const patch = Object.values(r.patches)[0];
+    const item = patch.item!;
+    r.patches[`${patch.id}-2`] = { ...structuredClone(patch), id: `${patch.id}-2` };
+    const job = { job: "j-run", kind: "agent", name: "investigate-and-fix", item, purpose: { key: `author:${item}:x`, what: "author", item }, startedAt: "2026-10-15T08:00:00.000Z" } as unknown as RequestState["jobs"][string];
+    r.needsUser = [];
+    const before = requestProgress(r, ctx).working;
+    r.items[item].state = "investigating";
+    r.jobs["j-run"] = job;
+    r.items[item].jobs.push("j-run");
+    assert.equal(itemBucket(r, r.items[item], ctx), "working");
+    assert.equal(requestProgress(r, ctx).working, before + 1);
+  });
   it("4. investigate and fix: a request whose only ⚑ is its own says on its line what it is, its box being at the bottom", () => {
     const r = structuredClone(get("r-20261013-tab-failures"));
     const own = r.needsUser.find((n) => n.key.startsWith("recovery:"))!;
