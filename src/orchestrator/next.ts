@@ -569,7 +569,10 @@ class Planner {
     if (!Array.isArray(commits) || !commits.length) return true;
     const onto = this.config.baseRef;
     const shas = commits.filter((c): c is string => typeof c === "string");
-    const job = this.want(`base:${shortHash([onto, ...shas]).slice(0, 10)}`, () =>
+    // Made again on the latest central each time a patch on Phabricator switches between waiting for review and
+    // landable: Lando lands on it (landingOrder rebases the stacks then).
+    const landing = Object.values(this.s.patches).filter((p) => p.revision !== undefined).map((p) => `${p.id}:${JSON.stringify(landingState(this.s, p))}`).sort();
+    const job = this.want(`base:${shortHash([onto, ...shas]).slice(0, 10)}${landing.length ? `:landing-${shortHash(landing).slice(0, 8)}` : ""}`, () =>
       this.cli("base", "stack.ts", ["base", "--cwd", this.config.firefoxRepo, "--onto", onto, "--branch", `${this.s.id}-base`, ...shas], { cwd: this.config.firefoxRepo }),
     );
     if (!job) return false;
@@ -5580,10 +5583,19 @@ class Planner {
       // Backed out: it waits again.
       else if (item.state === "landed" && !own.every(landed)) this.setItem(item.id, "waiting for review");
     }
-    if (this.s.step !== "review comments" && this.s.step !== "landing") {
+    // Before review comments (bugs still to file for other patches, say), patches a reviewer accepted already land too:
+    // their stack follows central and its landing order, as at the landing step, without moving the request on.
+    const early = this.s.step !== "review comments" && this.s.step !== "landing";
+    if (early && !patches.some((p) => accepted(p) && !landed(p) && !droppedPatch(this.s, p))) {
       this.partlySubmitted();
       return;
     }
+    if (!early && !this.landingStep(patches, landed, accepted)) return;
+    this.landingOrder(early);
+  }
+
+  // Done once every patch landed, the landing step once one is accepted; false: not at the landing step.
+  private landingStep(patches: PatchView[], landed: (p: PatchView) => boolean, accepted: (p: PatchView) => boolean): boolean {
     // Not while an item is still being fixed (a test you asked to fix once the others landed): its patches come on top.
     const fixing = this.newItems.size > 0 || this.asksYou() || Object.values(this.s.items).some((i) => !SETTLED.includes(i.state) && i.state !== "blocked" || ["reviewed", "in stack", "in try"].includes(i.state));
     // Not those of an item closed without landing (handed back to you, left as-is): nothing of the request's to wait for.
@@ -5591,14 +5603,23 @@ class Planner {
     const live = patches.filter((p) => !closed(p) && !droppedPatch(this.s, p));
     if (live.length > 0 && live.every(landed) && !fixing) {
       this.setStep("done");
-      return;
+      return false;
     }
     if (patches.some(accepted)) this.setStep("landing");
     if (this.s.step !== "landing") {
       this.partlySubmitted();
-      return;
+      return false;
     }
+    return true;
+  }
+
+  // Each stack in its landing order on the latest central: those that can land at the bottom, a patch whose diff no
+  // longer applies there resolved and asked to be resubmitted.
+  private landingOrder(early: boolean): void {
+    const landed = (p: PatchView) => landingState(this.s, p).landed;
     for (const st of this.liveStacks()) {
+      // Before the landing step, only those on Phabricator: another may be on its way to try.
+      if (early && !st.order.some((pid) => this.s.patches[pid]?.revision !== undefined)) continue;
       const ps = st.order.map((pid) => this.s.patches[pid]);
       // What makes patches landable, not their order or shas: the reorder below changes those. And the ordering's rules:
       // a stack ordered by earlier ones is ordered again (fixes-v1: one fix's patches together; met-v1: deps outside it that
@@ -5668,7 +5689,11 @@ class Planner {
       if (target.join() === st.order.join() && !this.view.byKey.has(rwKey)) {
         for (const n of this.s.needsUser) if (n.key.startsWith("failed:") && this.view.jobs.some((j) => j.job === n.job && j.purpose.stack === st.id && j.purpose.reason === "landing order")) this.clear(n.key);
       }
-      if ((target.join() !== st.order.join() || rebased || this.view.byKey.has(rwKey)) && !this.heldBack(st)) {
+      // A patch that switched between waiting for review and landable (h is of what makes them landable): the stack
+      // goes on the latest central, where Lando lands them, even in the same order; one whose diff no longer applies
+      // there is resolved, then asked to be resubmitted (reviewComments).
+      const switched = !this.view.jobs.some((j) => j.purpose.key.startsWith(`rewrite-land:${st.id}:${h}:v6`));
+      if ((target.join() !== st.order.join() || rebased || switched || this.view.byKey.has(rwKey)) && !this.heldBack(st)) {
         // Landed patches get no edit.
         const e = this.rewriteEdits(`land-${st.id}-${h}`, target.map((pid) => this.s.patches[pid]));
         const rewrite = (key: string) =>

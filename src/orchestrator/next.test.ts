@@ -7568,12 +7568,17 @@ describe("10. landing: the reorg flag", () => {
     return { sc, key: sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key };
   };
 
-  it("asks for nothing when the landable patches are already at the bottom, and clears an earlier reorg flag", () => {
+  it("asks for nothing when the landable patches are already at the bottom, and clears an earlier reorg flag; goes on the latest central once, as a patch switched to landable", () => {
     const { sc, key } = accepted();
     sc.add({ type: "needs-user", request: ID, key: "land:root:old", action: "Stack reordered", detail: "", stack: "root" });
-    sc.complete(key, { output: { order: sc.state().stacks.root.order, flippedSoftDeps: [], landable: ["p-test-b"] } });
+    const order = sc.state().stacks.root.order;
+    sc.complete(key, { output: { order, flippedSoftDeps: [], landable: ["p-test-b"] } });
+    const [rewrite] = sc.settle();
+    assert.match(rewrite, /^rewrite-land:root:/);
+    assert.deepEqual(sc.plan(rewrite).cli?.args.slice(0, 1), ["rewrite"]);
+    assert.ok(sc.plan(rewrite).cli?.args.includes("--fetch"), "on the latest central");
+    sc.complete(rewrite, { output: { mapping: Object.fromEntries(order.map((pid) => [sc.state().patches[pid].sha, sc.state().patches[pid].sha])) } });
     assert.deepEqual(sc.settle(), []);
-    assert.ok(!sc.view().jobs.some((j) => j.purpose.key.startsWith("rewrite-land:")));
     assert.deepEqual(sc.open().filter((k) => k.startsWith("land:")), []);
   });
 
@@ -7738,8 +7743,12 @@ describe("10. landing: the reorg flag", () => {
     sc.settle();
     const again = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:") && j.purpose.key !== key)!.purpose.key;
     sc.complete(again, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [], landable: ["p-test-a", "p-test-b"] } });
-    // Accepted on Phabricator in its order: the stack takes that order, nothing to rewrite, and the failure asks nothing.
-    assert.ok(!sc.settle().some((k) => k.startsWith("rewrite-land:")));
+    // Accepted on Phabricator in its order: the stack keeps that order, on the latest central (D100 switched to
+    // landable), and the failure asks nothing.
+    const onCentral = sc.settle().find((k) => k.startsWith("rewrite-land:"))!;
+    assert.ok(onCentral);
+    sc.complete(onCentral, { output: { mapping: {} } });
+    sc.settle();
     assert.deepEqual(sc.open().filter((k) => k.startsWith("failed:") || k.startsWith("land:")), []);
   });
 
