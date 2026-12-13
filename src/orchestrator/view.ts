@@ -30,6 +30,7 @@ export interface View {
   raised: Map<string, number>; // needs-user key → when it was first raised (ms)
   done: Set<string>; // user-done keys
   stepCount: Map<RequestStep, number>; // step events per step, for redo-step
+  redoneAt: Map<RequestStep, number>; // when you last redid each step (ms)
   itemResets: Map<ItemId, number>; // item-state "not started" events per item, for redo-step on an item
   tryFailures: TryFailure[];
   pushedAt: Map<PushId, number>;
@@ -53,6 +54,7 @@ export function viewBuilder(): { apply(events: readonly Event[]): void; view: Vi
     raised: new Map(),
     done: new Set(),
     stepCount: new Map(),
+    redoneAt: new Map(),
     itemResets: new Map(),
     tryFailures: [],
     pushedAt: new Map(),
@@ -100,6 +102,7 @@ export function viewBuilder(): { apply(events: readonly Event[]): void; view: Vi
           break;
         case "step":
           v.stepCount.set(e.step, (v.stepCount.get(e.step) ?? 0) + 1);
+          if (e.redo) v.redoneAt.set(e.step, Date.parse(e.t));
           break;
         case "item-state":
           if (e.state === "not started") v.itemResets.set(e.item, (v.itemResets.get(e.item) ?? 0) + 1);

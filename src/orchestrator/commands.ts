@@ -927,7 +927,7 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
         break;
       }
       if (c.item) ev({ type: "item-state", item: c.item, state: "not started", detail: c.reason.slice(0, 300) });
-      else ev({ type: "step", step: c.step });
+      else ev({ type: "step", step: c.step, redo: true });
       done(true, c.reason);
       break;
     case "land-before": {

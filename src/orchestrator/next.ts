@@ -1527,6 +1527,14 @@ class Planner {
 
   // Step 3 runs at whichever comes first, the push finishing or 2 h after it started, then again
   // when it finishes.
+  // A push's runs carry the epoch of its final run once that started: the request coming back to "verify on try"
+  // (with more fixes) doesn't triage its earlier pushes again; only your redo-step of that step does.
+  private triageEpoch(push: PushId): string {
+    const prefix = `try-table:${push}:final`;
+    const redone = this.view.redoneAt.get("verify on try") ?? -Infinity;
+    const last = [...this.view.byKey].filter(([k]) => k.startsWith(prefix)).flatMap(([, jobs]) => jobs).sort((a, b) => b.startedAt - a.startedAt)[0];
+    return last && last.startedAt > redone ? last.purpose.key.slice(prefix.length) : this.stepEpoch("verify on try");
+  }
   // Run names carry the step's epoch e, so a redone step runs again.
   private pushRuns(push: PushId, e: string): string[] {
     const p = this.s.pushes[push];
@@ -4371,7 +4379,7 @@ class Planner {
 
   private routeTryFailures(push: PushId, patches: PatchView[]): void {
     const p = this.s.pushes[push];
-    for (const run of this.pushRuns(push, this.stepEpoch("verify on try"))) {
+    for (const run of this.pushRuns(push, this.triageEpoch(push))) {
       const table = this.want(`try-table:${push}:${run}`, () => this.cli("try-table", "failures.ts", ["try-table", p.rev!], { purpose: { push } }));
       if (!table) continue;
       const t = this.out<TryTable>(table);

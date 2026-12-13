@@ -173,7 +173,7 @@ export type Event =
   // You approved that version of the patch (its code and message, by fingerprint: a rebase keeps it approved).
   | (EventBase & { type: "patch-approved"; patch: PatchId; sha: string; fingerprint: string })
   | (EventBase & { type: "config-set"; config: Record<string, unknown> })
-  | (EventBase & { type: "step"; step: RequestStep })
+  | (EventBase & { type: "step"; step: RequestStep; redo?: true }) // redo: your redo-step, rather than the request getting there
   | (EventBase & { type: "item-patches"; item: ItemId; job: JobId; patches: PatchId[] }) // the patch of each commit of that author run, in its order
   | (EventBase & { type: "item-created"; item: ItemId; folder: string; group: FailureGroup })
   | (EventBase & { type: "item-state"; item: ItemId; state: ItemState; detail?: string; coveredBy?: PatchId }) // coveredBy: the patch that fixes it too

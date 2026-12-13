@@ -3356,6 +3356,31 @@ describe("6. verify on try", () => {
     assert.ok(!sc.settle().some((k) => k.startsWith("author:i-test-a:try:")));
   });
 
+  it("doesn't triage a finished push again when the request comes back to verify on try, only on your redo-step", () => {
+    const sc = stacked();
+    const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
+    sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const [dry] = sc.settle();
+    const push = sc.purpose(dry).push!;
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy", "-q", "x"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [], warnings: [] } });
+    sc.add({ type: "user-done", request: ID, key: `approve-push:${push}` });
+    sc.settle();
+    sc.complete(`push:${push}`, { output: { rev: "fed", landoJobId: 1, treeherderUrl: "t" } });
+    sc.settle();
+    sc.add({ type: "try-finished", request: ID, push, result: "failures", summary: "s" });
+    sc.settle();
+    sc.complete(`try-table:${push}:final`, { output: table([{ test: "x/test_other.js", config: "linux", result: "fail", failures: ["boom"], taskIds: ["T1"] }]) });
+    assert.ok(sc.settle().includes(`triage:${push}:final:v2`));
+    // Back through the stack with more fixes: a new step event, the push's results unchanged.
+    sc.add({ type: "step", request: ID, step: "investigate and fix" });
+    sc.add({ type: "step", request: ID, step: "stack" });
+    sc.add({ type: "step", request: ID, step: "verify on try" });
+    assert.ok(!sc.settle().some((k) => k.startsWith(`try-table:${push}:`) || k.startsWith(`triage:${push}:`)));
+    // Your redo-step reads it again.
+    sc.add({ type: "step", request: ID, step: "verify on try", redo: true });
+    assert.ok(sc.settle().includes(`try-table:${push}:final@2`));
+  });
+
   it("plans the pushes, then routes matched failures to their author and the rest to triage", () => {
     const sc = stacked();
     assert.equal(sc.state().step, "verify on try");
