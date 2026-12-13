@@ -868,6 +868,13 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       if (b.single !== undefined && !single) throw new HttpError(400, `${b.single} isn't a patch of ${stack.id}`);
       const upTo = b.upTo === undefined ? undefined : stack.order.map((p) => r.patches[p]).find((p) => p?.sha === b.upTo);
       if (b.upTo !== undefined && !upTo) throw new HttpError(400, `${b.upTo} isn't a patch of ${stack.id}`);
+      // A page from before moz-phab last rewrote the branch: its commit isn't on it anymore, and would be submitted as a
+      // new revision.
+      for (const sha of [b.single, b.upTo]) {
+        if (sha !== undefined && spawnSync("git", ["merge-base", "--is-ancestor", sha, stack.branch], { cwd: stack.worktree }).status !== 0) {
+          throw new HttpError(409, `${sha.slice(0, 12)} isn't on ${stack.branch} anymore: wait for the factory to read the branch, then use the button again`);
+        }
+      }
       item = single?.item;
       command = mozPhabCommand(r, stack, mozPhab, b.single, b.upTo);
       name = b.single ? "moz-phab submit --single" : b.upTo ? "moz-phab submit up to a patch" : "moz-phab submit";

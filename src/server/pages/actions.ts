@@ -464,9 +464,15 @@ function mozPhabControl(id: string, label: string, command: string, run: object,
 
 // moz-phab switches to the stack's branch in its worktree: not while the factory rebuilds that branch there (a
 // cherry-pick in progress, its conflict being resolved): the commits it would submit are about to change.
+// Nor after a moz-phab submit rewrote it, until the factory read it again: the commits the page shows are gone.
 function rebuilding(r: RequestState, stack: StackView): string | undefined {
   const job = Object.values(r.jobs).find((j) => j.endedAt === undefined && j.cwd === stack.worktree && (/^stack\.ts (rewrite|assemble)$/.test(j.name) || j.name === "resolve-conflict"));
-  if (!job) return undefined;
+  if (!job) {
+    const jobs = Object.values(r.jobs).filter((j) => j.cwd === stack.worktree);
+    const submit = jobs.findLast((j) => j.name.startsWith("moz-phab submit") && j.endedAt !== undefined && j.exitCode === 0);
+    const read = submit && jobs.some((j) => j.name === "stack.ts import" && j.endedAt !== undefined && j.startedAt >= submit.endedAt!);
+    return submit && !read ? "Wait: the factory is reading the branch moz-phab rewrote" : undefined;
+  }
   return job.name === "resolve-conflict" ? "Wait: the factory is rebuilding the stack, and resolving a conflict in it" : "Wait: the factory is rebuilding the stack";
 }
 
