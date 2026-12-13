@@ -4077,6 +4077,8 @@ class Planner {
       this.askedVerify(new Set([...this.changedSinceTry(), ...this.fixesToVerify()]));
       return;
     }
+    // A push you ask for while the stack is verified gets planned now, not with its next verification.
+    this.askedVerify(new Set());
     // An un-skip push may still add groups to the stack: verifying it waits for the work list to read its results, once
     // half its tests ran or after 2 h, as the work list does: a slow pool doesn't hold it up. What its final run adds
     // gets a verification of its own.
@@ -4274,18 +4276,29 @@ class Planner {
     return this.madePushes(info.id).some((id) => !id.startsWith(`${info.id}-ask${k}-`) && (this.view.byKey.get(`dry-run:${id}`)?.[0].startedAt ?? 0) > at);
   }
 
-  // The asks for a push of the stack (yours, verify-stack) no push of it answered yet: its verification pushes carry them.
+  // The asks for a push of the stack (yours, verify-stack) no push of it answered yet: its verification pushes carry them,
+  // but those planned on their own (askedVerify).
   private openAsks(info: StackInfo): string[] {
     const planner = (t: string) => /^Verify the fix of .* found broken by it \(/.test(t) || /, whose author changed its code since its last try push \(/.test(t);
-    return (this.s.verifyAsked ?? []).filter((t, i) => !planner(t) && !this.pushedSinceAsk(info, i + 1) && !Object.values(this.s.pushes).some((p) => p.id.startsWith(`${info.id}-ask${i + 1}-`) && p.rev));
+    const ownPlan = (k: number) => this.view.jobs.some((j) => j.purpose.key.startsWith(`plan:verify:${info.id}:`) && j.purpose.key.includes(`:ask${k}`));
+    return (this.s.verifyAsked ?? []).filter((t, i) => !planner(t) && !ownPlan(i + 1) && !this.pushedSinceAsk(info, i + 1) && !Object.values(this.s.pushes).some((p) => p.id.startsWith(`${info.id}-ask${i + 1}-`) && p.rev));
+  }
+
+  // Ask k came after the stack's latest verification plan (not one of an ask's) was planned: that plan doesn't carry it.
+  // Before its first one, its first one carries it.
+  private askedSinceVerifyPlan(info: StackInfo, k: number): boolean {
+    const plan = this.view.jobs.findLast((j) => j.purpose.key.startsWith(`plan:verify:${info.id}:`) && !/:ask\d+/.test(j.purpose.key));
+    return plan !== undefined && this.view.askedAt[k - 1] > plan.startedAt;
   }
 
   // You asked for a try push of the stack as it stands (verify-stack): planned at whatever step it's at, once per ask,
   // when its authors are done. Its failures are routed like any verification push's; the step stays.
   private askedVerify(plannerAsks: Set<string>): void {
     const n = this.s.verifyAsked?.length ?? 0;
-    if (!n || at(this.s.step) <= at("verify on try")) return;
+    if (!n || at(this.s.step) < at("verify on try")) return;
     for (const info of [...this.stackInfos.values(), ...this.heldStacks.values()]) {
+      // Verified now: an ask its current plan carries (asked before it was planned) is answered by that plan's pushes.
+      if (this.s.step === "verify on try" && !this.askedSinceVerifyPlan(info, n)) continue;
       const answeredBy = (k: number) => Object.values(this.s.pushes).some((p) => p.id.startsWith(`${info.id}-ask${k}-`) && (p.rev || (p.declined !== undefined && !p.withdrawn && !p.replan)));
       // An ask is answered by its push or a later ask's, or by any push of the stack planned after it (one asked before
       // the stack was verified: its verification pushes are planned with it).

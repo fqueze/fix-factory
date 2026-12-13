@@ -3388,6 +3388,28 @@ describe("6. verify on try", () => {
     assert.equal(flag?.detail, "fed (5 jobs, 1 failed). Its planner judged that they already cover what changed since. Tell the factory what to do.");
   });
 
+  it("plans the push you ask for while the stack is verified at once, not with its next verification", () => {
+    const sc = stacked();
+    const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
+    sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const [dry] = sc.settle();
+    const push = sc.purpose(dry).push!;
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy", "-q", "x"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [], warnings: [] } });
+    sc.add({ type: "user-done", request: ID, key: `approve-push:${push}` });
+    sc.settle();
+    sc.complete(`push:${push}`, { output: { rev: "fed", landoJobId: 1, treeherderUrl: "t" } });
+    sc.settle();
+    // Still running, the stack unchanged: you ask for a push of it.
+    sc.now += 60_000;
+    command(sc, { cmd: "verify-stack", reason: "the whole stack again" });
+    const since = sc.settle().find((k) => k.startsWith("since:"));
+    assert.ok(since, "what changed since the running push, for the plan of your push");
+    sc.complete(since, { output: { changes: [], removed: [] } });
+    const asked = sc.settle().find((k) => k.startsWith("plan:verify:root:") && k.includes(":ask1"));
+    assert.ok(asked, "planned now");
+    assert.match(String(sc.plan(asked).agent?.vars?.goal), /The user asked for this push: “the whole stack again”/);
+  });
+
   it("doesn't triage a finished push again when the request comes back to verify on try, only on your redo-step", () => {
     const sc = stacked();
     const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
