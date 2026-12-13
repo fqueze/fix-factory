@@ -4098,6 +4098,13 @@ class Planner {
         }
       }
       if (!plan || !this.stackGreen(info, plan.made)) green = false;
+      // Its planner planned nothing, and the stack's pushes so far, finished and triaged, don't pass: nothing moves on
+      // until you say what to do.
+      const key = `no-push:${this.verifyPrefix(info)}`;
+      const failing = plan?.ids.length === 0 ? this.madePushes(info.id).map((id) => this.s.pushes[id]).filter((p) => p.result !== "green" && !this.passing.has(p.id)) : [];
+      if (failing.length && failing.every((p) => p.result !== undefined && this.blamed.has(p.id))) {
+        this.raise(key, { action: "No try push planned, and the stack's pushes so far aren't green", detail: `${failing.map((p) => `${p.rev!.slice(0, 12)} (${p.summary?.split(":")[0] ?? p.result})`).join(", ")}. Its planner judged that they already cover what changed since. Tell the factory what to do.`, stack: info.id });
+      } else this.clear(key);
     }
     if (green) {
       // Verified: no longer "on try".

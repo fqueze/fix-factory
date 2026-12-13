@@ -3358,6 +3358,36 @@ describe("6. verify on try", () => {
     assert.ok(!sc.settle().some((k) => k.startsWith("author:i-test-a:try:")));
   });
 
+  it("asks you when its planner plans no push while the stack's pushes so far, triaged, aren't green", () => {
+    const sc = stacked();
+    const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
+    sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const [dry] = sc.settle();
+    const push = sc.purpose(dry).push!;
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy", "-q", "x"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [], warnings: [] } });
+    sc.add({ type: "user-done", request: ID, key: `approve-push:${push}` });
+    sc.settle();
+    sc.complete(`push:${push}`, { output: { rev: "fed", landoJobId: 1, treeherderUrl: "t" } });
+    sc.settle();
+    sc.add({ type: "try-finished", request: ID, push, result: "failures", summary: "5 jobs, 1 failed: linux (testfailed)" });
+    sc.settle();
+    sc.complete(`try-table:${push}:final`, { output: table([{ test: "x/test_other.js", config: "linux", result: "fail", failures: ["boom"], taskIds: ["T1"] }]) });
+    sc.settle();
+    sc.complete(`triage:${push}:final:v2`, { report: { cells: [{ test: "x/test_other.js", verdict: "still failing", evidence: "boom" }], feedback: [] } });
+    sc.settle();
+    // Its work item, made from the triage, ends without a fix.
+    sc.add({ type: "item-state", request: ID, item: "i-test-other", state: "left as-is" });
+    sc.add({ type: "step", request: ID, step: "verify on try" });
+    const since = sc.settle().find((k) => k.startsWith("since:"))!;
+    sc.complete(since, { output: { changes: [], removed: [] } });
+    const plan2 = sc.settle().find((k) => k.startsWith("plan:verify:"))!;
+    sc.complete(plan2, { report: { pushes: [], feedback: [] } });
+    sc.settle();
+    assert.equal(sc.state().step, "verify on try");
+    const flag = sc.state().needsUser.find((n) => n.key.startsWith("no-push:"));
+    assert.equal(flag?.detail, "fed (5 jobs, 1 failed). Its planner judged that they already cover what changed since. Tell the factory what to do.");
+  });
+
   it("doesn't triage a finished push again when the request comes back to verify on try, only on your redo-step", () => {
     const sc = stacked();
     const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
