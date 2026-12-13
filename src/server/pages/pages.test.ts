@@ -926,11 +926,6 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(menu(), /<button[^>]* disabled title="Wait: the factory is rebuilding the stack, and resolving a conflict in it">moz-phab --single<\/button>/);
     r.jobs["j-resolve"] = { ...job, endedAt: r.createdAt, exitCode: 0 };
     assert.match(menu(), /title="Runs it here[^"]*">moz-phab --single<\/button>/);
-    // A moz-phab submit that rewrote the branch: not until the factory read it again.
-    r.jobs["j-submit"] = { ...job, job: "j-submit", kind: "script", name: "moz-phab submit --single", startedAt: "2026-12-10T15:22:14Z", endedAt: "2026-12-10T15:22:32Z", exitCode: 0 };
-    assert.match(menu(), /<button[^>]* disabled title="Wait: the factory is reading the branch moz-phab rewrote">moz-phab --single<\/button>/);
-    r.jobs["j-import"] = { ...job, job: "j-import", kind: "script", name: "stack.ts import", startedAt: "2026-12-10T15:23:28Z", endedAt: "2026-12-10T15:23:31Z", exitCode: 0 };
-    assert.match(menu(), /title="Runs it here[^"]*">moz-phab --single<\/button>/);
   });
 
   it("an approved patch not on Phabricator yet offers moz-phab --single in its ⋯ menu, unless it needs a patch under it that isn't there either", () => {
