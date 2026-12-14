@@ -34,6 +34,7 @@ import { CANCELLED, itemWorktrees, LOST_TOGETHER, next, requestSummary, type Act
 import { artifactsDir, DEFAULT_PRIORITY, reportPath, shortHash, type JobPlan } from "./plan.ts";
 import { commitExists, defaultCliCommand, finishJob, jsonLines, readOut, readReport, startPlan, type RunnerDeps } from "./runner.ts";
 import { viewBuilder, type JobRecord, type View } from "./view.ts";
+import { scriptChangedSince } from "./script-files.ts";
 
 export const TICK_MS = 30_000;
 // Claude Code rewrites ~/.claude.json as it starts, without a lock: agents starting together corrupted it (and lost
@@ -218,6 +219,10 @@ export class Orchestrator {
       output: (job) => this.ended(s, job, "out", () => readOut(this.config, job)),
       plan: (job) => readPlan(this.config.stateDir, job),
       report: (job) => this.ended(s, job, "report", () => readReport(this.config, s.id, job)),
+      scriptChanged: (job, since) => {
+        const cli = readPlan(this.config.stateDir, job)?.cli;
+        return cli !== undefined && cli.tool.endsWith(".ts") && scriptChangedSince(join(this.deps.factoryRoot, "src", "cli", cli.tool), since);
+      },
       freeDiskGB: freeDiskGB(this.config.worktreesDir),
       ...(this.pool ? { claimWorktree: (key: string, build?: WorktreeBuild) => this.pool!.claim(`${s.id} ${key}`, build), evicting: this.evicting } : {}),
       fingerprint: this.fingerprint,

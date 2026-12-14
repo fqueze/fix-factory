@@ -97,6 +97,9 @@ export interface Ctx {
   claimWorktree?: (key: string, build?: WorktreeBuild) => boolean;
   evicting?: Set<string>;
   fingerprint: Fingerprint; // of a commit: an approved patch rebased since is still approved (src/lib/fingerprint.ts)
+  // Whether the factory files a script job ran (its script and what it imports) changed after a time (ms). Absent
+  // (tests): never.
+  scriptChanged?: (job: JobId, since: number) => boolean;
 }
 
 // An item's worktree no agent of it needs now: nothing runs in it, and its item is past review or closed (its author
@@ -1008,9 +1011,19 @@ class Planner {
     if (counted < 2 && !NO_RETRY.has(last.purpose.what)) {
       const retry = this.retryPlan(last, make);
       if (retry) this.start(key, retry);
-    } else {
-      this.blocked(last);
+      return undefined;
     }
+    // A script (or a build) that failed twice runs once more after a change to what it runs (a fix to its script, or a
+    // file it imports): it may not fail now. A change elsewhere in the factory doesn't.
+    if (last.kind !== "agent" && !NO_RETRY.has(last.purpose.what) && this.ctx.scriptChanged?.(last.job, last.startedAt)) {
+      const again = make?.() ?? this.ctx.plan?.(last.job);
+      if (again) {
+        this.clear(`failed:${last.job}`);
+        this.start(key, { ...again, purpose: { ...again.purpose } });
+        return undefined;
+      }
+    }
+    this.blocked(last);
     return undefined;
   }
 

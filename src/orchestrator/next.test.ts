@@ -267,6 +267,31 @@ describe("2. first signal", () => {
     assert.deepEqual(sc.open().filter((k) => k.startsWith("failed:")), []);
   });
 
+  it("a script that failed twice runs once more after a change to what it runs, not again without another", () => {
+    const sc = burndown();
+    for (let n = 0; n < 2; n++) {
+      sc.complete("wt:signal", { exitCode: 1, error: "boom" });
+      sc.settle();
+    }
+    const [first] = sc.open().filter((k) => k.startsWith("failed:"));
+    assert.ok(first);
+    // A change to the factory, but not to what it runs: nothing happens.
+    sc.scriptChangedAt = sc.now - 3_600_000;
+    sc.settle();
+    assert.deepEqual(sc.open().filter((k) => k.startsWith("failed:")), [first]);
+    // A fix to its script: run once more, its ⚑ gone.
+    sc.now += 60_000;
+    sc.scriptChangedAt = sc.now;
+    sc.now += 60_000;
+    sc.settle();
+    assert.deepEqual(sc.open().filter((k) => k.startsWith("failed:")), []);
+    sc.complete("wt:signal", { exitCode: 1, error: "boom again" });
+    sc.settle();
+    const again = sc.open().filter((k) => k.startsWith("failed:"));
+    assert.equal(again.length, 1, "failing with the fix, it asks you again");
+    assert.notEqual(again[0], first);
+  });
+
   it("a job lost with the other jobs at a restart runs again without counting, up to 3 times", () => {
     const sc = burndown();
     for (let n = 0; n < 4; n++) {

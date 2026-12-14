@@ -84,8 +84,12 @@ export class Scenario {
       ...(this.freeDiskGB !== undefined ? { freeDiskGB: this.freeDiskGB } : {}),
       ...(this.pool ? { claimWorktree: this.pool.claim, evicting: this.pool.evicting } : {}),
       fingerprint: (sha) => this.fingerprints.get(sha) ?? sha,
+      ...(this.scriptChangedAt !== undefined ? { scriptChanged: (_job: JobId, since: number) => this.scriptChangedAt! > since } : {}),
     });
   }
+
+  // When the files of every script job last changed (ms): a script that failed twice runs once more after it.
+  scriptChangedAt?: number;
 
   // Test plans start alongside most late steps: the keys step() returns leave them out unless a test asks for them.
   showTestPlans = false;
