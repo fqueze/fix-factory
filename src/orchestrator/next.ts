@@ -5120,7 +5120,8 @@ class Planner {
           priority: REVIEW_PRIORITY,
           item,
           purpose: { patch: p.id },
-          files: [{ path: toClassify, content: JSON.stringify(fresh, null, 2) + "\n" }],
+          // A reply with the comment it answers: "looks correct to me" means nothing without it.
+          files: [{ path: toClassify, content: JSON.stringify(fresh.map((c) => inReplyTo(p, c)), null, 2) + "\n" }],
         });
         if (!cls) continue;
         const kinds = new Map(this.rep<ClassifyReviewCommentsReport>(cls).comments.map((c) => [c.id, c]));
@@ -5947,4 +5948,10 @@ export function afterTheirDeps(ids: string[], needs: (id: string) => string[]): 
     out.splice(Math.max(...deps.map((d) => out.indexOf(d))) + 1, 0, id);
   }
   return out;
+}
+
+// A comment as the classifier reads it: a reply with the comment it answers (who, what).
+function inReplyTo(p: PatchView, c: InlineComment): InlineComment & { inReplyTo?: { author: string; text: string } } {
+  const answered = c.replyTo === undefined ? undefined : p.review?.comments.find((x) => x.id === c.replyTo);
+  return answered ? { ...c, inReplyTo: { author: answered.author, text: answered.text } } : c;
 }

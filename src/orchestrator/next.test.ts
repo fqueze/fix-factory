@@ -6770,6 +6770,19 @@ describe("9. review comments", () => {
     assert.ok(keys.includes(`review:p-test-a:${job}`), keys.join(", "));
   });
 
+  it("gives the classifier a reply with the comment it answers", () => {
+    const sc = inReview();
+    const bot = { id: 7, author: "reviewhelper-bot", file: "a/test_a.js", line: 3, length: 1, text: "Wait for the setup in uninit()", done: false };
+    const agreed = { id: 9, author: "smaug", file: "a/test_a.js", line: 3, length: 1, text: "This looks correct to me.", done: false, replyTo: 7 };
+    sc.complete("poll:0", { output: polled("needs-revision", [bot, agreed], "blocking") });
+    const classify = sc.settle().find((k) => k.startsWith("classify-comments:p-test-a:"))!;
+    const given = JSON.parse(sc.plan(classify).files![0].content) as { id: number; inReplyTo?: object }[];
+    assert.deepEqual(given.map((c) => [c.id, c.inReplyTo]), [
+      [7, undefined],
+      [9, { author: "reviewhelper-bot", text: "Wait for the setup in uninit()" }],
+    ]);
+  });
+
   it("classifies new comments, the author addresses them first, then the stack is rewritten and you resubmit", () => {
     const sc = inReview();
     const comment = { id: 7, author: "smaug", file: "a/test_a.js", line: 3, length: 1, text: "Use waitForCondition", done: false };

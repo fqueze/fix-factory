@@ -1405,8 +1405,8 @@ function sinceApprovedBox(r: RequestState, p: PatchView, ctx: RenderContext): Ht
 function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined): Html | null {
   const comments = p.review?.comments ?? [];
   const drafts = new Map(p.replyDrafts.map((d) => [d.commentId, d.text]));
-  // Thanks, apologies: nothing to answer.
-  const shown = comments.filter((c) => c.author !== p.review?.author && c.kind !== "none" && (!c.done || drafts.has(c.id)) && !isAnswered(p, c));
+  // Thanks, apologies too, said so: the classifier may have got one wrong.
+  const shown = comments.filter((c) => c.author !== p.review?.author && (!c.done || drafts.has(c.id)) && !isAnswered(p, c));
   // An empty interdiff (from before they stopped being recorded): nothing changed.
   // One Phabricator has (resubmitted since): nothing left to look at.
   const changed = p.interdiffFile !== undefined && interdiff?.trim() !== "" && p.review?.diff?.commit !== p.sha;
@@ -1418,7 +1418,7 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
   // about all the comments it was given, on hover).
   const answer = (id: number): Html | null => {
     const job = Object.values(r.jobs).findLast((j) => j.purpose?.patch === p.id && j.purpose.comments?.includes(id));
-    if (!job) return html`<div class="answer sub">not answered yet</div>`;
+    if (!job) return comments.find((c) => c.id === id)?.kind === "none" ? null : html`<div class="answer sub">not answered yet</div>`;
     if (job.endedAt === undefined) return html`<div class="answer"><span class="working">being answered by its author</span></div>`;
     if (drafts.has(id)) return null;
     // Why it failed is on its ⚑ and its run, below: not repeated under each comment.
@@ -1436,14 +1436,31 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
   return html`${!changed ? null : html`<h4 class="part">Interdiff</h4>${interdiff === undefined ? html`<div class="sub">${p.interdiffFile} can't be read</div>` : diff(interdiff)}`}${
     shown.length ? html`<h4 class="part">Review comments</h4>` : null
   }${(() => {
-    // Inline comments made with a top-level comment (one submit) go under it, by file, as on Phabricator.
+    // Inline comments made with a top-level comment (one submit) go under it, by file, as on Phabricator's timeline;
+    // those of a submit without one under a head saying who and what they did.
     const parentOf = (c: InlineComment) => (c.file && c.group ? shown.find((x) => !x.file && x.group === c.group && x.author === c.author) : undefined);
-    return shown.filter((c) => !parentOf(c)).map((c) => {
-      const children = shown.filter((x) => parentOf(x) === c);
-      const files = [...new Set(children.map((x) => x.file!))];
-      return thread(c, false, files.length ? html`<div class="nested">${files.map((f) => html`<div class="nested-file mono">${f}</div>${children.filter((x) => x.file === f).map((x) => thread(x, true))}`)}</div>` : null);
+    const nested = (inlines: InlineComment[]) => {
+      const files = [...new Set(inlines.map((x) => x.file!))];
+      return html`<div class="nested">${files.map((f) => html`<div class="nested-file mono">${f}</div>${inlines.filter((x) => x.file === f).map((x) => thread(x, true))}`)}</div>`;
+    };
+    const drawn = new Set<number>();
+    return shown.map((c) => {
+      if (drawn.has(c.id) || parentOf(c)) return null;
+      if (!c.file) {
+        const inlines = shown.filter((x) => parentOf(x) === c);
+        return thread(c, false, inlines.length ? nested(inlines) : null);
+      }
+      if (!c.group) return thread(c);
+      const inlines = shown.filter((x) => x.file && x.group === c.group && x.author === c.author && !parentOf(x));
+      for (const x of inlines) drawn.add(x.id);
+      return html`<div class="thread"><div class="comment"><b>${c.author}</b>${did(c)}</div>${nested(inlines)}</div>`;
     });
   })()}`;
+
+  // What its submit did to the revision, as Phabricator's timeline says it.
+  function did(c: InlineComment): Html | null {
+    return c.submit ? html` <span class="sub">${c.submit === "accept" ? "accepted it" : "requested changes"}</span>` : null;
+  }
 
   // The comment, its author's answer, the reply to post, then the inline comments of its submit (under its bar).
   // Nested: one of those, under its file.
@@ -1451,9 +1468,12 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
     const draft = drafts.get(c.id);
     const open = revision ? html`<a class="btn small" href="${phabUrl(revision, c.id)}" target="_blank" rel="noopener" title="D${revision}#inline-${c.id}">Open comment ↗</a>` : null;
     const { frontmatter: fm, text } = frontmatter(c.text);
-    const where = nested ? (c.line ? html`<span class="sub mono">${c.line}</span>` : null) : html`<b>${c.author}</b>${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${c.line}` : ""}</span>` : null}`;
+    const answers = c.replyTo === undefined ? undefined : comments.find((x) => x.id === c.replyTo);
+    const where = nested
+      ? html`${c.line ? html`<span class="sub mono">${c.line}</span>` : null}${answers ? html`<span class="sub">reply to ${answers.author}</span>` : null}`
+      : html`<b>${c.author}</b>${c.file ? null : did(c)}${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${c.line}` : ""}</span>` : null}${answers ? html` <span class="sub">reply to ${answers.author}</span>` : null}`;
     // Without a reply to copy (handled in the code), the comment's own header has the link: marking it done is there.
-    return html`<div class="thread${nested ? " in" : ""}" data-comment="${c.id}"><div class="comment">${where}${fm ? badges(fm) : null}${c.kind ? html` <span class="sub">(${c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${remarkup(text)}${
+    return html`<div class="thread${nested ? " in" : ""}" data-comment="${c.id}"><div class="comment">${where}${fm ? badges(fm) : null}${c.kind ? html` <span class="sub">(${c.kind === "none" ? "nothing to answer" : c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${remarkup(text)}${
       c.suggestion ? html`<pre class="diff">${c.suggestion}</pre>` : null
     }</div>${c.author === p.review?.author ? null : answer(c.id)}${
       draft !== undefined

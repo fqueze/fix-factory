@@ -1314,7 +1314,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(h, /<h4 class="part">Review comments<\/h4><div class="thread" data-comment="1873402">/);
     assert.doesNotMatch(h, /Comment on the fix/, "the row's Tell its author box says it");
   });
-  it("9. review comments: a bot's inline comments under the comment of their submit, by file, with its badges and Remarkup", () => {
+  it("9. review comments: a bot's inline comments under the comment of their submit, by file, with its badges and Remarkup; another submit's under who did what; those with nothing to answer said so", () => {
     const r = structuredClone(get("r-20261005-newtab"));
     const p = r.patches["p-sponsored"];
     const at = "2026-12-14T08:40:00.000Z";
@@ -1325,14 +1325,18 @@ describe("one fixture per step of docs/MVP.md", () => {
         { id: 11, author: "reviewhelper-bot", text: "Looks fine.\n\n---\n\n(NOTE) Please use {icon thumbs-up} reactions.", done: false, group: "g", at },
         { id: 12, author: "reviewhelper-bot", file: "a.js", line: 4, text: "---\nreviewhelper:\n  severity: major\n  category: performance\n---\nIt is slow.", done: false, kind: "change request", group: "g", at },
         { id: 13, author: "reviewhelper-bot", file: "a.js", line: 9, text: "Also here.", done: false, group: "g", at },
-        { id: 14, author: "smaug", file: "a.js", line: 2, text: "Why?", done: false, group: "h", at },
+        { id: 14, author: "smaug", file: "a.js", line: 4, text: "This looks correct to me.", done: false, group: "h", at, submit: "request-changes", replyTo: 12, kind: "none" },
+        { id: 15, author: "smaug", text: "Thanks!", done: false, kind: "none" },
       ],
     };
     const h = renderRequest(r, ctx, true).value;
     assert.match(h, /<div class="thread" data-comment="11"><div class="comment"><b>reviewhelper-bot<\/b> <a [^>]*>Open comment ↗<\/a><div class="md"><p>Looks fine\.<\/p><hr><div class="callout note">Please use 👍 reactions\.<\/div><\/div>/);
     assert.match(h, /<\/div><div class="nested"><div class="nested-file mono">a\.js<\/div><div class="thread in" data-comment="12"><div class="comment"><span class="sub mono">4<\/span> <span class="badge major">major<\/span><span class="badge category"><svg [^>]*>.*?<\/svg>Performance<\/span> <span class="sub">\(change request\)<\/span> <a [^>]*>Open comment ↗<\/a><div class="md"><p>It is slow\.<\/p>/);
     assert.match(h, /<div class="thread in" data-comment="13"><div class="comment"><span class="sub mono">9<\/span>/);
-    assert.match(h, /<div class="thread" data-comment="14"><div class="comment"><b>smaug<\/b> <span class="sub mono">a\.js:2<\/span>/, "another submit's: on its own");
+    // Another submit, with no comment of its own: under a head saying who and what they did.
+    assert.match(h, /<div class="thread"><div class="comment"><b>smaug<\/b> <span class="sub">requested changes<\/span><\/div><div class="nested"><div class="nested-file mono">a\.js<\/div><div class="thread in" data-comment="14"><div class="comment"><span class="sub mono">4<\/span><span class="sub">reply to reviewhelper-bot<\/span> <span class="sub">\(nothing to answer\)<\/span>/);
+    // Nothing to answer, said so rather than hidden: and not waiting for an answer.
+    assert.match(h, /<div class="thread" data-comment="15"><div class="comment"><b>smaug<\/b> <span class="sub">\(nothing to answer\)<\/span> <a [^>]*>Open comment ↗<\/a><div class="md"><p>Thanks!<\/p><\/div><\/div><\/div>/);
   });
   it("10. landing: an accepted patch whose group still waits for review says it's accepted", () => {
     const r = structuredClone(get("r-20261001-mouse-button"));

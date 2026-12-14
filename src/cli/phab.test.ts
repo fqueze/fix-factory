@@ -293,3 +293,10 @@ test("poll: a comment by an application (Herald) is by its name", async () => {
   const [d333041] = await poll([333041, 329684], byHerald);
   assert.equal(d333041.comments.find((c) => c.id === 1767070)?.author, "Herald");
 });
+
+test("poll: a comment says what its submit did to the revision", async () => {
+  const [d333041, d329684] = await poll([333041, 329684], recordedConduit());
+  assert.equal(d329684.comments.find((c) => c.id === 1769390)?.submit, "request-changes");
+  // Its accept was a submit of its own.
+  assert.equal(d333041.comments.find((c) => c.id === 1767050)?.submit, undefined);
+});

@@ -651,6 +651,8 @@ function toInline(c: PollResult["comments"][number], kind: InlineComment["kind"]
     done: c.done,
     ...(kind ? { kind } : {}),
     ...(c.group ? { group: c.group, at: c.at } : {}),
+    ...(c.submit ? { submit: c.submit } : {}),
+    ...(c.replyTo !== undefined ? { replyTo: c.replyTo } : {}),
   };
 }
 

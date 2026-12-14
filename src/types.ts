@@ -139,6 +139,8 @@ export interface InlineComment {
   // Phabricator's transaction group: the comment and the inline comments one submit made share it, and when it came.
   group?: string;
   at?: Iso;
+  submit?: "accept" | "request-changes"; // what that submit did to the revision
+  replyTo?: number; // the comment it answers
 }
 
 export type JobKind = "script" | "agent" | "build" | "try-watch";

@@ -166,14 +166,14 @@ export function stripBadge(prose: string): string {
 
 export interface PolledComment extends InlineComment {
   length: number;
-  replyTo?: number;
 }
 
 // How a poll reads a revision: a result read otherwise (an older version of this file) is read again, unmodified or not.
 // 2: an inline comment ticked Done is done only once a newer diff came.
 // 3: each comment's transaction group, and its time.
 // 4: an application's name (Herald) rather than its PHID.
-export const POLL_READING = 4;
+// 5: what each comment's submit did (accept, request changes).
+export const POLL_READING = 5;
 
 export interface PollResult {
   revision: number;
@@ -303,7 +303,11 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
     // One submit: its transactions share a group, at the time of its first (they may be a second apart).
     const groupAt = new Map<string, number>();
     for (const t of txnsByRev.get(id) ?? []) if (t.groupID) groupAt.set(t.groupID, Math.min(groupAt.get(t.groupID) ?? Infinity, t.dateCreated));
-    const submit = (t: any) => (t.groupID ? { group: t.groupID as string, at: new Date(groupAt.get(t.groupID)! * 1000).toISOString() } : {});
+    // And what it did to the revision: accepted it, or asked for changes.
+    const groupDid = new Map<string, "accept" | "request-changes">();
+    for (const t of txnsByRev.get(id) ?? []) if (t.groupID && (t.type === "accept" || t.type === "request-changes")) groupDid.set(t.groupID, t.type);
+    const submit = (t: any) =>
+      t.groupID ? { group: t.groupID as string, at: new Date(groupAt.get(t.groupID)! * 1000).toISOString(), ...(groupDid.has(t.groupID) ? { submit: groupDid.get(t.groupID) } : {}) } : {};
     for (const t of inlines) {
       for (const c of t.comments) {
         if (c.removed) continue;
