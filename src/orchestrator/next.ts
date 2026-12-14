@@ -1987,7 +1987,8 @@ class Planner {
   // review comments and your message begin a new conversation with the critical reviewer.
   private roundsSinceStart(item: ItemId, reason: string): number {
     const jobs = this.authorJobs(item);
-    const start = jobs.findLastIndex((j) => j.purpose.reason === "initial" || j.purpose.reason === "start" || j.purpose.reason === "continue" || j.name === "address-review");
+    // A new start, or a run you started (your message, your comments): its rounds start again.
+    const start = jobs.findLastIndex((j) => ["initial", "start", "continue", "comment", "stack comments"].includes(j.purpose.reason ?? "") || j.name === "address-review");
     return jobs.slice(start + 1).filter((j) => j.purpose.reason === reason).length;
   }
 
@@ -2583,7 +2584,7 @@ class Planner {
     const violations = exhausted ? found.filter((v) => !SOFT_LINT_RULES.includes(v.rule)) : found;
     if (violations.length > 0) {
       if (exhausted) {
-        this.raise(`failed:${violations[0].job.job}`, { action: `Lint violations after ${LINT_ROUNDS} rounds`, detail: violations.map((v) => `${v.rule}: ${v.text}`).join("; ").slice(0, 500), job: violations[0].job.job, item: item.id });
+        this.raise(`failed:${violations[0].job.job}`, { action: `${violations[0].what.replace(/^the/, "The")} still breaks the text rules after ${LINT_ROUNDS} rounds of its author`, detail: violations.map((v) => `${v.rule}: ${v.text}`).join("; ").slice(0, 500), job: violations[0].job.job, item: item.id });
         this.setItem(item.id, "blocked", "lint violations");
         return;
       }
@@ -2591,8 +2592,12 @@ class Planner {
       this.resumeAuthor(item.id, `author:${item.id}${e}:lint:${author.job}`, "lint", `lint-text.ts found these problems:\n${list}\n\nFix them, amending your commit (keep everything else), then end with the JSON report again.`);
       return;
     }
-    // Clean, or only a little long once its rounds were spent: a ⚑ an earlier lint of it raised is answered.
+    // Clean, or only a little long once its rounds were spent: a ⚑ an earlier lint of it raised is answered, and so is
+    // one an earlier run's lint raised (its author fixed it since).
     for (const l of lints) this.clear(`failed:${l.job.job}`);
+    for (const n of this.s.needsUser) {
+      if (n.item === item.id && n.key === `failed:${n.job}` && this.view.jobs.find((j) => j.job === n.job)?.purpose.what === "lint") this.clear(n.key);
+    }
     const reviewed = () => {
       if (!WITH_PATCHES.includes(item.state) || item.state === "addressing review comments") this.setItem(item.id, "reviewed");
     };

@@ -1284,6 +1284,56 @@ describe("4. investigate and fix", () => {
     }
   });
 
+  it("a run you started (your comment) gets its own lint rounds: the earlier ones don't count", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom")]);
+    investigating(sc, "i-test-a");
+    const bad = { output: { ok: false, violations: [{ rule: "noAiAttribution", line: 3, text: "Co-Authored-By: Claude" }] } };
+    const round = (author: string, commit: string, lint: object) => {
+      const job = sc.complete(author, { report: fixed([commit]) });
+      sc.settle();
+      sc.complete(`import:${job}`, { output: imported(commit, "Bug 1 - Fix", ["a/test_a.js"], 1) });
+      sc.settle();
+      sc.complete(`msg:p-test-a:${commit}`, { output: "m" });
+      sc.settle();
+      sc.complete(`lint:p-test-a:${commit}`, lint);
+      return { job, started: sc.settle() };
+    };
+    // Two rounds used, the third version clean.
+    let r = round("author:i-test-a:initial", sha("1"), bad);
+    r = round(`author:i-test-a:lint:${r.job}`, sha("2"), bad);
+    round(`author:i-test-a:lint:${r.job}`, sha("3"), { output: lintOk });
+    command(sc, { cmd: "comment-fix", patch: "p-test-a", text: "reword it" });
+    const answer = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("author:i-test-a:comment:"))!.purpose.key;
+    r = round(answer, sha("4"), bad);
+    assert.deepEqual(r.started, [`author:i-test-a:lint:${r.job}`], "back to its author, not to you");
+    assert.notEqual(sc.state().items["i-test-a"].state, "blocked");
+  });
+
+  it("lint violations that came to you are answered once a later run of its author passes the lint", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom")]);
+    investigating(sc, "i-test-a");
+    const bad = { output: { ok: false, violations: [{ rule: "noAiAttribution", line: 3, text: "Co-Authored-By: Claude" }] } };
+    const round = (author: string, commit: string, lint: object) => {
+      const job = sc.complete(author, { report: fixed([commit]) });
+      sc.settle();
+      sc.complete(`import:${job}`, { output: imported(commit, "Bug 1 - Fix", ["a/test_a.js"], 1) });
+      sc.settle();
+      sc.complete(`msg:p-test-a:${commit}`, { output: "m" });
+      sc.settle();
+      sc.complete(`lint:p-test-a:${commit}`, lint);
+      sc.settle();
+      return job;
+    };
+    let job = round("author:i-test-a:initial", sha("1"), bad);
+    job = round(`author:i-test-a:lint:${job}`, sha("2"), bad);
+    round(`author:i-test-a:lint:${job}`, sha("3"), bad);
+    assert.equal(sc.open().filter((k) => k.startsWith("failed:")).length, 1);
+    command(sc, { cmd: "comment-fix", patch: "p-test-a", text: "fix the message" });
+    const answer = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("author:i-test-a:comment:"))!.purpose.key;
+    round(answer, sha("4"), { output: lintOk });
+    assert.deepEqual(sc.open().filter((k) => k.startsWith("failed:")), []);
+  });
+
   it("a commit message only a little long, or saying what its evidence doesn't show, goes back to its author twice, then on as it is, not to you", () => {
     for (const violation of [{ rule: "bodyLength", text: "body has 9 lines, max 8" }, { rule: "noHedging", text: "the dump doesn't show which call" }]) {
       const sc = workList([group("ka", "a/test_a.js", "boom")]);
