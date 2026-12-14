@@ -535,3 +535,14 @@ test("base: central with a commit only autoland has, cherry-picked without a che
   const again = await makeBase(repo.dir, "r-base", "r-base2", [autoland]);
   assert.deepEqual(again.shas, []);
 });
+
+test("base: a commit central has since, with lines changed again after it, is left out rather than conflicting", async (t) => {
+  const repo = await makeRepo();
+  t.after(() => repo.cleanup());
+  await repo.commit({ "a.txt": lines(20) }, "central");
+  const autoland = await repo.commit({ "a.txt": lines(20, { 2: "threads" }) }, "Bug 1 - compress with threads");
+  // Merged to central, then a patch on the same line.
+  const later = await repo.commit({ "a.txt": lines(20, { 2: "in parallel" }) }, "Bug 2 - compress in parallel");
+  const r = await makeBase(repo.dir, later, "r-base", [autoland]);
+  assert.deepEqual([r.shas, r.head], [[], later]);
+});
