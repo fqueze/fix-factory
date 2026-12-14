@@ -1440,7 +1440,8 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
     // those of a submit without one under a head saying who and what they did.
     const parentOf = (c: InlineComment) => (c.file && c.group ? shown.find((x) => !x.file && x.group === c.group && x.author === c.author) : undefined);
     const nested = (inlines: InlineComment[]) => {
-      const files = [...new Set(inlines.map((x) => x.file!))];
+      // By path as Phabricator orders them (ExtensionChild.sys.mjs before child/).
+      const files = [...new Set(inlines.map((x) => x.file!))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       return html`<div class="nested">${files.map((f) => html`<div class="nested-file mono">${f}</div>${inlines.filter((x) => x.file === f).map((x) => thread(x, true))}`)}</div>`;
     };
     const drawn = new Set<number>();
@@ -1470,8 +1471,8 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
     const { frontmatter: fm, text } = frontmatter(c.text);
     const answers = c.replyTo === undefined ? undefined : comments.find((x) => x.id === c.replyTo);
     const where = nested
-      ? html`${c.line ? html`<span class="sub mono">${c.line}</span>` : null}${answers ? html`<span class="sub">reply to ${answers.author}</span>` : null}`
-      : html`<b>${c.author}</b>${c.file ? null : did(c)}${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${c.line}` : ""}</span>` : null}${answers ? html` <span class="sub">reply to ${answers.author}</span>` : null}`;
+      ? html`${c.line ? html`<span class="sub mono">${commentLines(c)}</span>` : null}${answers ? html`<span class="sub">reply to ${answers.author}</span>` : null}`
+      : html`<b>${c.author}</b>${c.file ? null : did(c)}${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${commentLines(c)}` : ""}</span>` : null}${answers ? html` <span class="sub">reply to ${answers.author}</span>` : null}`;
     // Without a reply to copy (handled in the code), the comment's own header has the link: marking it done is there.
     return html`<div class="thread${nested ? " in" : ""}" data-comment="${c.id}"><div class="comment">${where}${fm ? badges(fm) : null}${c.kind ? html` <span class="sub">(${c.kind === "none" ? "nothing to answer" : c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${remarkup(text)}${
       c.suggestion ? html`<pre class="diff">${c.suggestion}</pre>` : null
@@ -2132,4 +2133,9 @@ function revisable(r: RequestState, p: PushView): boolean {
 function reviseBox(r: RequestState, p: PushView): Html {
   const declined = p.declined !== undefined && p.declined !== DISCARDED ? p.declined : "";
   return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-push", request: r.id, push: p.id }], requestUrl(r.id))}<textarea name="text" required rows="2" placeholder="What should it run instead? The agent that planned it gets this; what it returns replaces this push and its plan's others still waiting">${declined}</textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
+}
+
+// A comment's line, or its lines: 940–948 (9 lines).
+function commentLines(c: InlineComment): string {
+  return c.length && c.length > 1 ? `${c.line}–${c.line! + c.length - 1}` : String(c.line);
 }

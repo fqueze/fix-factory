@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { arcToken, makeConduit, switchingFetch, parseFileInfoReviewers, parseRevision, poll, reviewerStatus, reviewersCommand, setTestPlan, stripBadge, unknownReviewers, userAgent, type Conduit } from "./phab.ts";
+import { arcToken, makeConduit, switchingFetch, parseFileInfoReviewers, parseRevision, poll, reviewerStatus, reviewersCommand, setTestPlan, unknownReviewers, userAgent, type Conduit } from "./phab.ts";
 
 const fixtures = new URL("../../test/fixtures/phab/", import.meta.url);
 
@@ -156,11 +156,6 @@ test("reviewerStatus", () => {
   assert.equal(reviewerStatus("blocking"), "required");
   assert.equal(reviewerStatus("added"), "pending");
   assert.equal(reviewerStatus("resigned"), "resigned");
-});
-
-test("stripBadge", () => {
-  assert.equal(stripBadge("{nav, icon=check, name=Done} looks good\n"), "Done looks good");
-  assert.equal(stripBadge("plain\n"), "plain");
 });
 
 test("parseRevision", () => {

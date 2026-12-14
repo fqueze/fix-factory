@@ -1,6 +1,6 @@
 import { html, join, type Html } from "../html.ts";
 import { AGENT_PATH, linkify, type FileLink } from "./common.ts";
-import { inlineRemarkup, NOTE, RULE } from "./remarkup.ts";
+import { inlineRemarkup, NOTE, RULE, TAG_CLOSE, TAG_OPEN } from "./remarkup.ts";
 
 // The Markdown agents (and you) write, as a page shows it: paragraphs, line breaks, lists, headings, fenced code,
 // `code`, **bold**, [links](https://…) and bare URLs; bug numbers, revisions and the given tests linked too. Every
@@ -16,7 +16,7 @@ export function remarkup(text: string): Html {
 }
 
 function render(text: string, tests: string[], file: FileLink | undefined, phab: boolean): Html {
-  const lines = text.replace(/\r\n?/g, "\n").trim().split("\n").map((l) => (phab ? inlineRemarkup(l) : l));
+  const lines = text.replace(/\r\n?/g, "\n").trim().split("\n").map((l) => (phab ? inlineRemarkup(l, true) : l));
   const blocks: Html[] = [];
   let para: string[] = [];
   let list: { ordered: boolean; items: string[] } | undefined;
@@ -87,16 +87,21 @@ function render(text: string, tests: string[], file: FileLink | undefined, phab:
   return html`<div class="md">${blocks}</div>`;
 }
 
-const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
+const INLINE = new RegExp(
+  `${TAG_OPEN}([^${TAG_CLOSE}]*)${TAG_CLOSE}([^${TAG_CLOSE}]*)${TAG_CLOSE}|` + /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/.source,
+  "g",
+);
 
 function inline(text: string, tests: string[], file?: FileLink): Html {
   const parts: Html[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     parts.push(linkify(text.slice(last, m.index), tests, file));
-    if (m[1] !== undefined) parts.push(file && AGENT_PATH.test(m[1]) ? html`<a href="${file(m[1])}" target="_blank" rel="noopener"><code>${m[1]}</code></a>` : html`<code>${m[1]}</code>`);
-    else if (m[2] !== undefined) parts.push(html`<b>${linkify(m[2], tests, file)}</b>`);
-    else parts.push(html`<a href="${m[4] ?? m[5]}" target="_blank" rel="noopener">${m[3] ?? m[5]}</a>`);
+    // A Phabricator tag ({nav …}): grey, its icon before its name.
+    if (m[2] !== undefined) parts.push(html`<span class="phab-tag">${m[1] ? html`<span class="phab-tag-icon">${m[1]}</span>` : null}${m[2]}</span>`);
+    else if (m[3] !== undefined) parts.push(file && AGENT_PATH.test(m[3]) ? html`<a href="${file(m[3])}" target="_blank" rel="noopener"><code>${m[3]}</code></a>` : html`<code>${m[3]}</code>`);
+    else if (m[4] !== undefined) parts.push(html`<b>${linkify(m[4], tests, file)}</b>`);
+    else parts.push(html`<a href="${m[6] ?? m[7]}" target="_blank" rel="noopener">${m[5] ?? m[7]}</a>`);
     last = m.index + m[0].length;
   }
   parts.push(linkify(text.slice(last), tests, file));

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { remarkup } from "./md.ts";
-import { frontmatter, remarkupToMarkdown } from "./remarkup.ts";
+import { frontmatter, inlineRemarkup, navTags, remarkupToMarkdown } from "./remarkup.ts";
 
 const BOT = "Code analysis found 4 defects:\n - 4 defects found by py-ruff\n\nWARNING: Found 4 defects that can be dismissed.\n\n---\n\n(NOTE) Please use {icon thumbs-up} / {icon thumbs-down} reactions.\nIt helps.";
 
@@ -35,4 +35,13 @@ describe("remarkup", () => {
       "Code analysis found 4 defects:\n - 4 defects found by py-ruff\n\n> **WARNING:** Found 4 defects that can be dismissed.\n\n> Please use 👍 / 👎 reactions.\n> It helps.",
     );
   });
+});
+
+it("{nav …}: a comment's label as Phabricator's tag, its icon before its name", () => {
+  assert.deepEqual(navTags(", icon=sticky-note, name=note:"), [{ name: "note:", icon: "🗒" }]);
+  assert.deepEqual(navTags(" Home > Settings"), [{ name: "Home" }, { name: "Settings" }]);
+  assert.deepEqual(navTags(" icon=no-such-icon, name=issue:"), [{ name: "issue:" }]);
+  assert.equal(inlineRemarkup("{nav, icon=pencil, name=suggestion:} drop it"), "✏ **suggestion:** drop it");
+  assert.equal(remarkupToMarkdown("{nav icon=comment, name=thought:} tbh"), "💬 **thought:** tbh");
+  assert.match(String(remarkup("{nav, icon=sticky-note, name=note:} I'd prefer")), /<span class="phab-tag"><span class="phab-tag-icon">🗒<\/span>note:<\/span> I&#39;d prefer|<span class="phab-tag"><span class="phab-tag-icon">🗒<\/span>note:<\/span> I'd prefer/);
 });

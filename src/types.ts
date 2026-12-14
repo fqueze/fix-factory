@@ -132,6 +132,7 @@ export interface InlineComment {
   author: string;
   file?: string;
   line?: number;
+  length?: number; // how many lines it is on, from line (940 and 9: 940–948)
   text: string;
   suggestion?: string; // "suggest edit" replacement text
   done: boolean;

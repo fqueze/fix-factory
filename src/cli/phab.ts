@@ -159,11 +159,6 @@ export function reviewerStatus(phabStatus: string, prior = false): ReviewerStatu
   }
 }
 
-// The UI inserts a badge such as "{nav, icon=check, name=Done}" at the start of some comments.
-export function stripBadge(prose: string): string {
-  return prose.replace(/^\{nav,?\s*icon=[\w-]+,\s*name=([^}]*)\}\s*/, "$1 ").trim();
-}
-
 export interface PolledComment extends InlineComment {
   length: number;
 }
@@ -173,7 +168,8 @@ export interface PolledComment extends InlineComment {
 // 3: each comment's transaction group, and its time.
 // 4: an application's name (Herald) rather than its PHID.
 // 5: what each comment's submit did (accept, request changes).
-export const POLL_READING = 5;
+// 6: a comment's text as written, its label ({nav, icon=…, name=note:}) kept for the page to draw as Phabricator does.
+export const POLL_READING = 6;
 
 export interface PollResult {
   revision: number;
@@ -318,7 +314,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
           file: f.path,
           line: f.line,
           length: f.length,
-          text: stripBadge(c.content.raw),
+          text: c.content.raw.trim(),
           ...submit(t),
           // Done only once a diff came after the one it's on: a reviewer can tick Done on their own comment as they
           // accept (r=me but see comment), before anyone answered it.
@@ -336,7 +332,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
     for (const t of (txnsByRev.get(id) ?? []).filter((t) => t.type === "comment")) {
       for (const c of t.comments) {
         if (c.removed) continue;
-        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, length: 0, text: stripBadge(c.content.raw), ...submit(t), done: c.dateCreated < diffAt });
+        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, length: 0, text: c.content.raw.trim(), ...submit(t), done: c.dateCreated < diffAt });
       }
     }
     comments.sort((a, b) => (a.file ?? "").localeCompare(b.file ?? "") || (a.line ?? 0) - (b.line ?? 0) || a.id - b.id);

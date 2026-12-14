@@ -45,21 +45,71 @@ export function capitalized(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-// {icon thumbs-up}, {icon check color=green}: the icons comments use, as emoji; one we don't have is left out.
+// {icon thumbs-up}, {icon check color=green}, {nav icon=pencil, name=suggestion:}: the Font Awesome icons comments
+// use, as emoji; one we don't have is left out.
 const ICON_EMOJI: Record<string, string> = {
   "thumbs-up": "👍",
   "thumbs-down": "👎",
   "thumbs-o-up": "👍",
   "thumbs-o-down": "👎",
   check: "✔",
+  "check-circle": "✔",
   times: "✖",
   "exclamation-triangle": "⚠",
+  "exclamation-circle": "❗",
   "info-circle": "ℹ",
+  "sticky-note": "🗒",
+  "sticky-note-o": "🗒",
+  pencil: "✏",
+  comment: "💬",
+  "comment-o": "💬",
+  comments: "💬",
+  question: "❓",
+  "question-circle": "❓",
+  "lightbulb-o": "💡",
+  bug: "🐞",
+  wrench: "🔧",
+  star: "★",
+  flag: "⚑",
+  bolt: "⚡",
+  lock: "🔒",
 };
 
-// A line's Remarkup inline markup, as Markdown: {icon …} as its emoji, [[url | text]] and [[url]] as links.
-export function inlineRemarkup(line: string): string {
+export interface NavTag {
+  name: string;
+  icon?: string; // its emoji
+}
+
+// {nav …}: Phabricator's tags, grey, each its name after its icon, joined by arrows: "{nav, icon=sticky-note,
+// name=note:}", "{nav Home > Settings}" (PhabricatorNavigationRemarkupRule). Comments start with one as a label.
+export function navTags(inner: string): NavTag[] {
+  return inner
+    .replace(/^[,\s]+/, "")
+    .split(">")
+    .map((element) => {
+      if (!element.includes("=")) return { name: element.trim() };
+      const options = Object.fromEntries(element.split(",").map((kv) => kv.split("=").map((x) => x.trim()) as [string, string]).filter(([k]) => k));
+      const icon = options.icon ? ICON_EMOJI[options.icon] : undefined;
+      return { name: options.name ?? "", ...(icon ? { icon } : {}) };
+    })
+    .filter((t) => t.name || t.icon);
+}
+
+const NAV = /\{nav\b((?:[^}\\]+|\\.)*)\}/g;
+
+// Where a page draws a tag itself (md.ts): its icon and name between these, which no comment holds.
+export const TAG_OPEN = "\u0001";
+export const TAG_CLOSE = "\u0002";
+
+// A line's Remarkup inline markup, as Markdown: {icon …} as its emoji, {nav …} as its tags (bold, or marked for a page
+// that draws them: tags), [[url | text]] and [[url]] as links.
+export function inlineRemarkup(line: string, tags = false): string {
   return line
+    .replace(NAV, (_, inner: string) =>
+      navTags(inner)
+        .map((t) => (tags ? `${TAG_OPEN}${t.icon ?? ""}${TAG_CLOSE}${t.name}${TAG_CLOSE}` : `${t.icon ? `${t.icon} ` : ""}**${t.name}**`))
+        .join(" → "),
+    )
     .replace(/\{icon ([\w-]+)[^}]*\}/g, (_, name: string) => ICON_EMOJI[name] ?? "")
     .replace(/\[\[\s*(https?:\/\/[^\s|\]]+)\s*(?:\|\s*([^\]]*?)\s*)?\]\]/g, (_, url: string, text?: string) => (text ? `[${text}](${url})` : url));
 }

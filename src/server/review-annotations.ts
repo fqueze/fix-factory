@@ -200,7 +200,7 @@ function phabComments(p: PatchView, sha: string, lines: Lines): AnnotationCommen
     .filter((c) => c.author !== review.author)
     .map((c) => {
       const id = `phab-${c.id}`;
-      const anchor: ReviewAnchor = c.file ? { file: c.file, ...(c.line ? { line: c.line } : {}), side: "new" } : { file: "(commit)" };
+      const anchor: ReviewAnchor = c.file ? { file: c.file, ...(c.line ? { line: c.length && c.length > 1 ? [c.line, c.line + c.length - 1] : c.line } : {}), side: "new" } : { file: "(commit)" };
       const moved = base === undefined ? undefined : lines.carry(anchor, base, sha);
       const earlier = moved === undefined && base !== undefined ? earlierPlace(lines, anchor, base, sha) : {};
       const r = responded(p, id);
