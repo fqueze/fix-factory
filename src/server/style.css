@@ -509,6 +509,30 @@ li.more > details.rest > ul > li { list-style: disc; }
 .thread .answer, .thread .draftreply { margin-top: 6px; }
 .thread .answer b, .thread .draftreply b { display: block; color: var(--text-secondary); }
 .thread .draftreply b { display: inline; }
+/* A Phabricator comment's Remarkup and reviewhelper-bot's badges, in Phabricator's colors (its remarkup.css and
+   Mozilla's reviewhelper-severity-badge.css). */
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 8px 0; }
+.md .callout { margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid; color: #464c5c; }
+.md .callout code { background: rgba(150,150,150,.2); }
+.md .callout.note { border-color: #2980b9; background: #daeaf3; }
+.md .callout.warning { border-color: #f1c40f; background: #fdf5d4; }
+.md .callout.important { border-color: #c0392b; background: #f4dddb; }
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid; border-radius: 3px; font-size: 11px; line-height: 16px; }
+.badge + .badge { margin-left: 4px; }
+.badge.critical, .badge.major, .badge.minor, .badge.nit { font-weight: bold; text-transform: uppercase; }
+.badge.critical { color: #a53737; background: #f7e6e6; border-color: #d1abab; }
+.badge.major { color: #9a4a0a; background: #fbede1; border-color: #dbb99e; }
+.badge.minor { color: #726f56; background: #fdf3da; border-color: #c9b8a8; }
+.badge.nit { color: #555555; background: #edeef2; border-color: #b2b2b2; }
+.badge.category { color: #4b4d51; background: #f7f7f7; border-color: #c7ccd9; }
+.badge.category svg { margin-right: 3px; vertical-align: -1px; }
+/* Inline comments made with a top-level comment: under its bar, by file, each with its own bar, a gap between two,
+   and its line number in a gutter. */
+.nested { margin-top: 8px; }
+.nested-file { font-size: 12px; font-weight: bold; padding: 2px 0; margin-top: 6px; }
+.thread.in { margin: 4px 0 0; }
+.thread.in + .thread.in { margin-top: 6px; }
+.thread.in .comment > .sub.mono:first-child { display: inline-block; min-width: 40px; }
 .draftreply .parthead { margin: 0 0 3px; }
 .draftreply textarea { width: 100%; box-sizing: border-box; font: inherit; }
 details.menu { position: relative; display: inline-block; font-weight: normal; }

@@ -96,6 +96,8 @@ test("poll: reviewers, inline comments, suggested edits, replies", async () => {
     line: 365,
     length: 1,
     text: "same for the xpcshell hunk",
+    group: "gtthw3eoalijloj43kp2ojmpxclh3wil",
+    at: "2026-10-13T07:23:22.000Z",
     done: true,
     suggestion: '            message.setdefault("extra", {})["will_retry"] = True\n',
   });
@@ -271,4 +273,23 @@ test("poll: an inline comment ticked Done on the diff Phabricator has now still 
   };
   const [d333041] = await poll([333041, 329684], onLatest);
   assert.equal(d333041.comments.find((c) => c.id === 1767043)?.done, false);
+});
+
+test("poll: a comment and the inline comments of one submit share its transaction group and time", async () => {
+  const [d333041] = await poll([333041, 329684], recordedConduit());
+  const submit = d333041.comments.filter((c) => c.group === "gtthw3eoalijloj43kp2ojmpxclh3wil");
+  // Two inline comments and the comment saying so.
+  assert.deepEqual(submit.map((c) => c.id).sort(), [1767043, 1767046, 1767050]);
+  assert.ok(submit.every((c) => c.at === "2026-10-13T07:23:22.000Z"));
+});
+
+test("poll: a comment by an application (Herald) is by its name", async () => {
+  const recorded = recordedConduit();
+  const byHerald: Conduit = async (method, params) => {
+    const out = (await recorded(method, params)) as { data: { comments?: { id: number; authorPHID: string }[] }[] };
+    if (method !== "transaction.search") return out;
+    return { ...out, data: out.data.map((t) => ({ ...t, comments: t.comments?.map((c) => (c.id === 1767070 ? { ...c, authorPHID: "PHID-APPS-PhabricatorHeraldApplication" } : c)) })) };
+  };
+  const [d333041] = await poll([333041, 329684], byHerald);
+  assert.equal(d333041.comments.find((c) => c.id === 1767070)?.author, "Herald");
 });

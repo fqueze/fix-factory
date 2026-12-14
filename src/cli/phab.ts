@@ -171,7 +171,9 @@ export interface PolledComment extends InlineComment {
 
 // How a poll reads a revision: a result read otherwise (an older version of this file) is read again, unmodified or not.
 // 2: an inline comment ticked Done is done only once a newer diff came.
-export const POLL_READING = 2;
+// 3: each comment's transaction group, and its time.
+// 4: an application's name (Herald) rather than its PHID.
+export const POLL_READING = 4;
 
 export interface PollResult {
   revision: number;
@@ -190,6 +192,11 @@ export interface PollResult {
 
 async function names(conduit: Conduit, phids: string[]): Promise<Map<string, string>> {
   const map = new Map<string, string>();
+  // An application (Herald adding a comment): its name, as Phabricator shows it.
+  for (const p of phids) {
+    const app = /^PHID-APPS-Phabricator(\w+)Application$/.exec(p);
+    if (app) map.set(p, app[1]);
+  }
   const users = phids.filter((p) => p.startsWith("PHID-USER-"));
   const projects = phids.filter((p) => p.startsWith("PHID-PROJ-"));
   if (users.length) {
@@ -293,6 +300,10 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
     const idOfPhid = new Map<string, number>();
     for (const t of inlines) for (const c of t.comments) idOfPhid.set(c.phid, c.id);
     const comments: PolledComment[] = [];
+    // One submit: its transactions share a group, at the time of its first (they may be a second apart).
+    const groupAt = new Map<string, number>();
+    for (const t of txnsByRev.get(id) ?? []) if (t.groupID) groupAt.set(t.groupID, Math.min(groupAt.get(t.groupID) ?? Infinity, t.dateCreated));
+    const submit = (t: any) => (t.groupID ? { group: t.groupID as string, at: new Date(groupAt.get(t.groupID)! * 1000).toISOString() } : {});
     for (const t of inlines) {
       for (const c of t.comments) {
         if (c.removed) continue;
@@ -304,6 +315,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
           line: f.line,
           length: f.length,
           text: stripBadge(c.content.raw),
+          ...submit(t),
           // Done only once a diff came after the one it's on: a reviewer can tick Done on their own comment as they
           // accept (r=me but see comment), before anyone answered it.
           done: Boolean(f.isDone) && f.diff?.id !== undefined && latestDiff !== undefined && f.diff.id !== latestDiff,
@@ -320,7 +332,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
     for (const t of (txnsByRev.get(id) ?? []).filter((t) => t.type === "comment")) {
       for (const c of t.comments) {
         if (c.removed) continue;
-        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, length: 0, text: stripBadge(c.content.raw), done: c.dateCreated < diffAt });
+        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, length: 0, text: stripBadge(c.content.raw), ...submit(t), done: c.dateCreated < diffAt });
       }
     }
     comments.sort((a, b) => (a.file ?? "").localeCompare(b.file ?? "") || (a.line ?? 0) - (b.line ?? 0) || a.id - b.id);

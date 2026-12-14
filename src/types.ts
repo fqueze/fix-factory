@@ -136,6 +136,9 @@ export interface InlineComment {
   suggestion?: string; // "suggest edit" replacement text
   done: boolean;
   kind?: "suggested edit" | "nit" | "question" | "change request" | "none"; // none: nothing to act on or answer (thanks, an apology)
+  // Phabricator's transaction group: the comment and the inline comments one submit made share it, and when it came.
+  group?: string;
+  at?: Iso;
 }
 
 export type JobKind = "script" | "agent" | "build" | "try-watch";

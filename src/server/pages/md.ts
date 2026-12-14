@@ -1,12 +1,22 @@
 import { html, join, type Html } from "../html.ts";
 import { AGENT_PATH, linkify, type FileLink } from "./common.ts";
+import { inlineRemarkup, NOTE, RULE } from "./remarkup.ts";
 
 // The Markdown agents (and you) write, as a page shows it: paragraphs, line breaks, lists, headings, fenced code,
 // `code`, **bold**, [links](https://…) and bare URLs; bug numbers, revisions and the given tests linked too. Every
 // piece of text goes through an html`` template, so nothing in it becomes markup.
 // file: the page of a file an agent names by its path in its notes or artifacts, when the text is an item's.
 export function md(text: string, tests: string[] = [], file?: FileLink): Html {
-  const lines = text.replace(/\r\n?/g, "\n").trim().split("\n");
+  return render(text, tests, file, false);
+}
+
+// A Phabricator comment: its Markdown, with Remarkup's rules, callouts, icons and links (remarkup.ts).
+export function remarkup(text: string): Html {
+  return render(text, [], undefined, true);
+}
+
+function render(text: string, tests: string[], file: FileLink | undefined, phab: boolean): Html {
+  const lines = text.replace(/\r\n?/g, "\n").trim().split("\n").map((l) => (phab ? inlineRemarkup(l) : l));
   const blocks: Html[] = [];
   let para: string[] = [];
   let list: { ordered: boolean; items: string[] } | undefined;
@@ -29,6 +39,22 @@ export function md(text: string, tests: string[] = [], file?: FileLink): Html {
       const code: string[] = [];
       for (n++; n < lines.length && !lines[n].trimStart().startsWith("```"); n++) code.push(lines[n]);
       blocks.push(html`<pre>${code.join("\n")}</pre>`);
+      continue;
+    }
+    if (phab && RULE.test(line)) {
+      flushPara();
+      flushList();
+      blocks.push(html`<hr>`);
+      continue;
+    }
+    // A callout: from a paragraph's start to the next blank line, in a box. NOTE: keeps its word, (NOTE) doesn't.
+    const note = phab && !para.length ? NOTE.exec(line) : null;
+    if (note) {
+      flushList();
+      const body = [line.slice(note[0].length)];
+      for (; n + 1 < lines.length && lines[n + 1].trim() !== ""; n++) body.push(lines[n + 1]);
+      const word = note[1] ? html`<b>${note[1]}:</b> ` : null;
+      blocks.push(html`<div class="callout ${(note[1] ?? note[2]).toLowerCase()}">${word}${join(body.map((l) => inline(l, tests, file)), html`<br>`)}</div>`);
       continue;
     }
     const item = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/.exec(line);

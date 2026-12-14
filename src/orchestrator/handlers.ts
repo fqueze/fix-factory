@@ -650,6 +650,7 @@ function toInline(c: PollResult["comments"][number], kind: InlineComment["kind"]
     ...(c.suggestion ? { suggestion: c.suggestion.slice(0, 20000) } : {}),
     done: c.done,
     ...(kind ? { kind } : {}),
+    ...(c.group ? { group: c.group, at: c.at } : {}),
   };
 }
 

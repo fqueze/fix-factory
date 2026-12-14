@@ -178,6 +178,31 @@ describe("a submitted patch in the viewer", () => {
   });
 });
 
+describe("Phabricator comments in the viewer", () => {
+  it("give reviewhelper-bot's badges, Remarkup as the viewer's Markdown, and the time of their submit", () => {
+    const t = "2026-11-17T10:00:00.000Z";
+    const e = (x: object) => ({ v: 1, t, request: "r-1", ...x }) as Event;
+    const at = "2026-12-14T08:40:00.000Z";
+    const r = foldEvents([
+      e({ type: "request-created", kind: "burndown", text: "" }),
+      e({ type: "item-created", item: "i-a", folder: "a", group: { message: "m", tests: ["a.js"], configs: [] } }),
+      e({ type: "patch", patch: "p-a", item: "i-a", sha: v2, worktree: dir, title: "Bug 123 - Fix a, r=smaug.", bug: 123, revision: 7 }),
+      e({
+        type: "review-status", patch: "p-a", revision: 7, status: "needs-review", reviewers: [], diff: { id: 1, commit: v2, created: t },
+        comments: [
+          { id: 1, author: "reviewhelper-bot", text: "Looks fine.\n\n---\n\n(NOTE) Please use {icon thumbs-up} reactions.", done: false, group: "g", at },
+          { id: 2, author: "reviewhelper-bot", file: "a.js", line: 4, text: "---\nreviewhelper:\n  severity: minor\n  category: correctness\n---\nIt can be `None`.", done: false, kind: "suggested edit", group: "g", at },
+        ],
+      }),
+    ]);
+    const a = buildAnnotations(r, { [v2]: "p-a" }, { git: gitIn(dir), fingerprint: fingerprinter(dir), report: () => undefined, bugUrl: () => "" }, "s").commits[v2];
+    assert.deepEqual(a.comments.map((c) => [c.id, c.date, c.badges, c.body]), [
+      ["phab-1", at, undefined, "Looks fine.\n\n> Please use 👍 reactions."],
+      ["phab-2", at, [{ text: "minor", tone: "minor" }, { text: "Correctness", icon: "🐞" }], "*suggested edit* · It can be `None`."],
+    ]);
+  });
+});
+
 describe("a test plan in the viewer", () => {
   it("keeps its tildes meaning 'about' from striking text out, and its links, URLs and code as they are", () => {
     assert.equal(

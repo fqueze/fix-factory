@@ -10,12 +10,14 @@ import { isAnswered } from "../state/landing.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
 import { descriptionLeftOut, hasBug, phabUrl } from "./pages/common.ts";
+import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "./pages/remarkup.ts";
 
 export interface AnnotationComment {
   id: string;
   anchor: ReviewAnchor;
   author: string;
   date?: string;
+  badges?: { text: string; tone?: "critical" | "major" | "minor" | "nit" | "neutral"; icon?: string }[]; // beside its author
   body: string;
   sourceUrl?: string;
   outdated: boolean;
@@ -203,12 +205,17 @@ function phabComments(p: PatchView, sha: string, lines: Lines): AnnotationCommen
       const earlier = moved === undefined && base !== undefined ? earlierPlace(lines, anchor, base, sha) : {};
       const r = responded(p, id);
       const draft = drafts.get(c.id);
+      // reviewhelper-bot's severity and category: Phabricator's badges, beside its author.
+      const { frontmatter: fm, text } = frontmatter(c.text);
       return {
         id,
         anchor: moved ?? earlier.anchor ?? anchor,
         ...(earlier.context ? { context: earlier.context } : {}),
         author: `${c.author} (Phabricator)`,
-        body: `${c.kind && c.kind !== "none" ? `*${c.kind}* · ` : ""}${c.text}${c.suggestion ? `\n\nSuggested edit:\n\n\`\`\`\n${c.suggestion}\n\`\`\`` : ""}`,
+        // When its submit was: stack-viewer's timeline puts an author's comments of one time in one entry, as Phabricator.
+        ...(c.at ? { date: c.at } : {}),
+        ...(fm ? { badges: [{ text: fm.severity, tone: fm.severity }, ...(fm.category ? [{ text: capitalized(fm.category), icon: CATEGORY_EMOJI[fm.category] }] : [])] } : {}),
+        body: `${c.kind && c.kind !== "none" ? `*${c.kind}* · ` : ""}${remarkupToMarkdown(text)}${c.suggestion ? `\n\nSuggested edit:\n\n\`\`\`\n${c.suggestion}\n\`\`\`` : ""}`,
         sourceUrl: phabUrl(review.revision, c.id),
         outdated: moved === undefined,
         ...(draft !== undefined ? { draftReply: draft } : {}),

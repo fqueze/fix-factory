@@ -1,9 +1,10 @@
 import { basename } from "node:path";
 import { ANNOTATIONS_ITEM, needsMetaBug as stackNeedsMetaBug, sameBugDraft } from "../../state/meta-bug.ts";
-import { md } from "./md.ts";
+import { md, remarkup } from "./md.ts";
+import { capitalized, frontmatter, type Frontmatter } from "./remarkup.ts";
 import { findingsOf, isOpen, type FindingEntry } from "../../state/issue-findings.ts";
 import { REQUEST_STEPS } from "../commands.ts";
-import type { BugDraft, ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, Regression, RequestState, ReviewPatchReport, ReviewerStatus, StackView } from "../../types.ts";
+import type { BugDraft, InlineComment, ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, Regression, RequestState, ReviewPatchReport, ReviewerStatus, StackView } from "../../types.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";
 import { isAnswered } from "../../state/landing.ts";
 import { escapeHtml, html, join, raw, type Html } from "../html.ts";
@@ -1434,19 +1435,50 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
   // Each comment a thread under one bar: the comment, its author's answer, the reply to post.
   return html`${!changed ? null : html`<h4 class="part">Interdiff</h4>${interdiff === undefined ? html`<div class="sub">${p.interdiffFile} can't be read</div>` : diff(interdiff)}`}${
     shown.length ? html`<h4 class="part">Review comments</h4>` : null
-  }${shown.map((c) => {
+  }${(() => {
+    // Inline comments made with a top-level comment (one submit) go under it, by file, as on Phabricator.
+    const parentOf = (c: InlineComment) => (c.file && c.group ? shown.find((x) => !x.file && x.group === c.group && x.author === c.author) : undefined);
+    return shown.filter((c) => !parentOf(c)).map((c) => {
+      const children = shown.filter((x) => parentOf(x) === c);
+      const files = [...new Set(children.map((x) => x.file!))];
+      return thread(c, false, files.length ? html`<div class="nested">${files.map((f) => html`<div class="nested-file mono">${f}</div>${children.filter((x) => x.file === f).map((x) => thread(x, true))}`)}</div>` : null);
+    });
+  })()}`;
+
+  // The comment, its author's answer, the reply to post, then the inline comments of its submit (under its bar).
+  // Nested: one of those, under its file.
+  function thread(c: InlineComment, nested = false, inlines: Html | null = null): Html {
     const draft = drafts.get(c.id);
     const open = revision ? html`<a class="btn small" href="${phabUrl(revision, c.id)}" target="_blank" rel="noopener" title="D${revision}#inline-${c.id}">Open comment ↗</a>` : null;
+    const { frontmatter: fm, text } = frontmatter(c.text);
+    const where = nested ? (c.line ? html`<span class="sub mono">${c.line}</span>` : null) : html`<b>${c.author}</b>${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${c.line}` : ""}</span>` : null}`;
     // Without a reply to copy (handled in the code), the comment's own header has the link: marking it done is there.
-    return html`<div class="thread" data-comment="${c.id}"><div class="comment"><b>${c.author}</b>${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${c.line}` : ""}</span>` : null}${c.kind ? html` <span class="sub">(${c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${md(c.text)}${
+    return html`<div class="thread${nested ? " in" : ""}" data-comment="${c.id}"><div class="comment">${where}${fm ? badges(fm) : null}${c.kind ? html` <span class="sub">(${c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${remarkup(text)}${
       c.suggestion ? html`<pre class="diff">${c.suggestion}</pre>` : null
     }</div>${c.author === p.review?.author ? null : answer(c.id)}${
       draft !== undefined
         ? html`<div class="draftreply"><div class="parthead"><b>Draft reply</b>${copyButton(`reply-${p.id}-${c.id}`, "Copy reply", true, REPLY_PREFIX)}${open}</div><textarea rows="${replyRows(draft)}" id="reply-${p.id}-${c.id}">${draft}</textarea></div>`
         : null
-    }</div>`;
-  })}`;
+    }${inlines}</div>`;
+  }
 }
+
+// reviewhelper-bot's severity and category, as Phabricator's badges.
+function badges(fm: Frontmatter): Html {
+  return html` <span class="badge ${fm.severity}">${fm.severity}</span>${fm.category ? html`<span class="badge category">${raw(CATEGORY_ICONS[fm.category])}${capitalized(fm.category)}</span>` : null}`;
+}
+
+// Font Awesome's icons for reviewhelper-bot's categories, drawn small in the badge's color.
+const CATEGORY_ICONS: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    security: '<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    correctness: '<ellipse cx="8" cy="9.5" rx="3.5" ry="4.5"/><circle cx="8" cy="4" r="2"/><path d="M2 6l2.5 1.5M14 6l-2.5 1.5M1.5 10h3M14.5 10h-3M2 14l2.5-1.5M14 14l-2.5-1.5" stroke="currentColor" stroke-width="1.3"/>',
+    performance: '<path d="M9.5 1L3 9h4l-1 6 6.5-8h-4z"/>',
+    maintainability: '<path d="M14.5 4.2l-2.3 2.3-2.4-.4-.4-2.4 2.3-2.3a4 4 0 0 0-5 5L1.5 11.6a1.4 1.4 0 0 0 2 2l5.2-5.2a4 4 0 0 0 5.8-4.2z"/>',
+    style: '<path d="M14.5 1.5c-1 0-6.5 5-8 7l1 1c2-1.5 7-7 7-8zM5.5 9.5c-2 0-2.5 1.5-2.5 2.5S2 14 1.5 14.5c2.5.5 5.5 0 5-3.5z"/>',
+    scope: '<circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.3"/>',
+  }).map(([k, v]) => [k, `<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">${v}</svg>`]),
+);
 
 // Tall enough to read it whole, wrapped at about 110 characters, up to 8 lines.
 // What a reply the factory drafted says it is, on Phabricator (isAnswered reads past it).
