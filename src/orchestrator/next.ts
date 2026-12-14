@@ -5161,7 +5161,12 @@ class Planner {
     const answer = this.authorJobs(item.id).findLast((j) => j.purpose.reason !== undefined && CHANGES_AFTER_SUBMIT.includes(j.purpose.reason) || j.purpose.reason === "initial" || j.purpose.reason === "start" || j.name === "address-review");
     // A session started anew after submission (a recovery's start-agent) changes a submitted patch like an answer.
     const fresh = (j: JobRecord) => (j.purpose.reason === "initial" || j.purpose.reason === "start") && !(p.submittedAt && j.startedAt > Date.parse(p.submittedAt));
-    if (!author || !answer || fresh(answer) || item.state !== "reviewed") return;
+    if (!author || !answer || fresh(answer)) return;
+    // An answer that changed several of the item's patches asks a resubmit for each: the first asked put the item
+    // waiting for review, the others still to ask.
+    const asked = (pid: PatchId) => [...this.view.raised.keys()].some((k) => k.startsWith("resubmit:") && k.endsWith(`:${author.job.job}:${pid}`));
+    const sibling = item.state === "waiting for review" && !asked(p.id) && this.ownPatches(item).some((x) => x.id !== p.id && asked(x.id));
+    if (item.state !== "reviewed" && !sibling) return;
     if (answer.name !== "address-review" && !(p.submittedAt && answer.startedAt > Date.parse(p.submittedAt))) return;
     if (droppedPatch(this.s, p)) return;
     const st = Object.values(this.s.stacks).find((x) => x.order.includes(p.id));

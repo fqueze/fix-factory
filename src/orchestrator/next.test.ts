@@ -5028,6 +5028,48 @@ function backedOutAndAsked(early?: string[]): Scenario {
   return sc;
 }
 
+describe("an answer changing several of an item's submitted patches", () => {
+  it("asks a resubmit for each, the others too once the first asked put the item waiting for review", () => {
+    const sc = backedOutAndAsked();
+    // Both of i-test-b's patches on Phabricator.
+    const { deps: _d, review: _r, replyDrafts: _rd, id, ...fields } = sc.state().patches["p-test-b-2"];
+    sc.add({ type: "patch", request: ID, patch: id, ...fields, revision: 102 });
+    sc.add({ type: "review-status", request: ID, patch: id, revision: 102, status: "needs-review", reviewers: [], comments: [], author: "me" } as EventInput);
+    sc.settle();
+    sc.now += 60_000;
+    command(sc, { cmd: "comment-fix", patch: "p-test-b", text: "Rename the helper in both" });
+    const answer = sc.view().jobs.findLast((j) => j.purpose.key.startsWith("author:i-test-b:comment:"))!.purpose.key;
+    const job = sc.complete(answer, { report: fixed([sha("c"), sha("d")]) });
+    sc.settle();
+    sc.complete(`import:${job}`, {
+      output: [
+        { ...imported(sha("c"), "Bug 22 - Fix test_b, r=smaug.", ["a/test_b.js"], 22)[0], revision: 100 },
+        { ...imported(sha("d"), "Bug 23 - Fix the product race, r=smaug.", ["a/b.mjs"], 23)[0], revision: 102 },
+      ],
+    });
+    // The stack's worktree runs one script at a time: the other patch's interdiff waits for the first one's ask.
+    const first = () => sc.state().needsUser.some((n) => n.key === `resubmit:root:${job}:p-test-b`);
+    for (let i = 0; i < 16; i++) {
+      const actions = sc.next();
+      for (const a of actions) if (a.type === "event") sc.add(a.event);
+      for (const a of actions) {
+        if (a.type !== "start") continue;
+        const k = a.plan.purpose.key;
+        if (k.startsWith("interdiff:p-test-b-2:") && !first()) continue;
+        sc.startJob(a.plan);
+        if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
+        else if (k.startsWith("lint")) sc.complete(k, { output: lintOk });
+        else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+        else if (k.startsWith("rewrite-review:")) sc.complete(k, { output: { mapping: { [sha("c")]: sha("c"), [sha("d")]: sha("d") } } });
+        else if (k.startsWith("interdiff:")) sc.complete(k, { output: { diff: "-a\n+b\n", method: "same-parent" } });
+        else if (k.startsWith("test-plan:")) sc.complete(k, { report: { testPlan: "- Ran it.", feedback: [] } });
+      }
+    }
+    const asked = sc.state().needsUser.filter((n) => n.key.startsWith(`resubmit:root:${job}:`)).map((n) => n.action).sort();
+    assert.deepEqual(asked, ["Resubmit D100", "Resubmit D102"]);
+  });
+});
+
 describe("10. an author dropping a patch of its fix", () => {
   it("keeps each remaining commit on its own patch, drops the other from the stack, and asks you to abandon its revision", () => {
     const sc = backedOutAndAsked();
