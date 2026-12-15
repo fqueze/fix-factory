@@ -9,7 +9,7 @@ import { patchFindings } from "../state/findings.ts";
 import { isAnswered } from "../state/landing.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
-import { descriptionLeftOut, hasBug, phabUrl } from "./pages/common.ts";
+import { bugUrl, descriptionLeftOut, hasBug, phabUrl } from "./pages/common.ts";
 import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "./pages/remarkup.ts";
 
 export interface AnnotationComment {
@@ -80,8 +80,15 @@ export function commitAnnotation(r: RequestState, p: PatchView, sha: string, io:
         ? { status: { kind, label: "You approved an earlier version", tooltip: "Changed since you approved it: resubmitted with its interdiff" } }
         : {}),
     sections: testPlan === undefined ? [] : [{ id: "test-plan", title: "Test plan", markdown: lonelyTildes(testPlan) }],
-    // Its Bug XXXXXXX reads "Bug to file", as the request page has it, linked to the prefilled form.
-    titleLinks: toFile && placeholder ? [{ text: placeholder, href: io.bugUrl(p.bugDraft!), label: "⚑ Bug to file", tone: "attention" as const, tooltip: "Opens Bugzilla's form, prefilled with the draft; back here, paste the bug's number below" }] : [],
+    // Its Bug XXXXXXX reads "Bug to file", as the request page has it, linked to the prefilled form; once you gave its
+    // bug, that bug, under its number, until the factory has put it in the commit message.
+    titleLinks: !placeholder
+      ? []
+      : hasBug(p)
+        ? [{ text: placeholder, href: bugUrl(p.bug), label: `Bug ${p.bug}`, tooltip: "The factory puts it in the commit message" }]
+        : toFile
+          ? [{ text: placeholder, href: io.bugUrl(p.bugDraft!), label: "⚑ Bug to file", tone: "attention" as const, tooltip: "Opens Bugzilla's form, prefilled with the draft; back here, paste the bug's number below" }]
+          : [],
     actions: [
       ...(kind === "approved" || p.revision !== undefined ? [] : [{ id: "approve" as const, label: kind === "changed" ? "Approve this version" : "Approve", kind: "button" as const, at: "end" as const, tone: "positive" as const, tooltip: "The moz-phab command is offered once you approved every patch of the stack; a rebase keeps it approved" }]),
       { id: "send", label: SEND_LABEL, kind: "button", at: "end", tooltip: "Sends what you wrote and answered on every patch of the page since the last send" },

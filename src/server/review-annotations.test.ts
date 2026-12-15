@@ -133,6 +133,10 @@ describe("buildAnnotations", () => {
     assert.deepEqual(a.actions.map((x) => x.id), ["approve", "send"]);
     assert.deepEqual([a.panels[0].markdown, a.panels[0].details[0].markdown, a.panels[0].input.id], ["Core::DOM · “s”", "d", "bug-draft"]);
     assert.deepEqual(a.titleLinks.map((x) => [x.text, x.href, x.label, x.tone]), [["Bug XXXXXXX", "https://bugzilla/enter?comment=d", "⚑ Bug to file", "attention"]]);
+    const given = foldEvents([...events, e({ type: "patch", patch: "p-a", item: "i-a", sha: v2, worktree: dir, title: "Bug XXXXXXX - Fix a, r=smaug.", bug: 1234567, bugFromYou: true, bugDraft: draft })]);
+    const b = buildAnnotations(given, { [v2]: "p-a" }, { git: gitIn(dir), fingerprint: fingerprinter(dir), report: () => undefined, bugUrl: () => "https://bugzilla/enter?comment=d" }).commits[v2];
+    assert.deepEqual(b.titleLinks.map((x) => [x.text, x.href, x.label]), [["Bug XXXXXXX", "https://bugzilla.mozilla.org/show_bug.cgi?id=1234567", "Bug 1234567"]], "the bug you gave, until the commit says it");
+    assert.deepEqual(b.panels, [], "nothing left to file");
     assert.deepEqual(a.sections, [{ id: "test-plan", title: "Test plan", markdown: "Green on try." }]);
     const [yours, phab] = a.comments;
     assert.deepEqual(a.history, [
