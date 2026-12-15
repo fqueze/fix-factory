@@ -1601,7 +1601,30 @@ describe("4. investigate and fix", () => {
     plan.purpose.key = "author:i-test-a:continue:c-1";
     sc.startJob(plan);
     sc.complete("author:i-test-a:continue:c-1", { report: fixed([sha("1")], { landsAfter: [{ what: "D123", reason: "uses its helper" }] }) });
+    const again = sc.view().byKey.get("author:i-test-a:continue:c-1")![0].job;
+    sc.settle();
+    sc.complete(`import:${again}`, { output: imported(sha("1"), "Bug XXXXXXX - Fix test_a, r=smaug.", ["a/test_a.js"]) });
     assert.deepEqual(sc.state().patches["p-test-a"].deps.map((d) => d.needs), ["D123"]);
+  });
+
+  it("puts what a commit its author moved lands after on that commit's patch, not on the one its place had", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom")]);
+    investigating(sc, "i-test-a");
+    sc.complete("author:i-test-a:initial", { report: fixed([sha("1"), sha("2")]) });
+    const job = sc.view().byKey.get("author:i-test-a:initial")![0].job;
+    sc.settle();
+    sc.complete(`import:${job}`, { output: [...imported(sha("1"), "Bug XXXXXXX - First, r=a.", ["a.py"]), ...imported(sha("2"), "Bug XXXXXXX - Second, r=a.", ["b.py"])] });
+    const plan = resumeAuthorPlan(sc.state(), sc.view(), "i-test-a", "continue", { message: "m" }, "investigating");
+    assert.ok(plan && plan !== "busy");
+    plan.purpose.key = "author:i-test-a:continue:c-1";
+    sc.startJob(plan);
+    const landsAfter = [{ what: "the second commit", reason: "builds on it", commit: sha("4").slice(0, 12) }];
+    sc.complete("author:i-test-a:continue:c-1", { report: fixed([sha("3"), sha("4")], { landsAfter }) });
+    const again = sc.view().byKey.get("author:i-test-a:continue:c-1")![0].job;
+    sc.settle();
+    sc.complete(`import:${again}`, { output: [...imported(sha("3"), "Bug XXXXXXX - Second, r=a.", ["b.py"]), ...imported(sha("4"), "Bug XXXXXXX - First, r=a.", ["a.py"])] });
+    assert.deepEqual(sc.state().patches["p-test-a"].deps.map((d) => d.needs), ["the second commit"]);
+    assert.deepEqual(sc.state().patches["p-test-a-2"].deps, []);
   });
 
   it("asks an author whose commit lands after a patch of its own to list that patch in its commits", () => {

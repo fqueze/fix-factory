@@ -184,6 +184,20 @@ export function handleFinished(input: HandlerInput): HandlerResult {
         report.bugDrafts?.find((d) => d.commits.some((x) => c.sha.startsWith(x) || x.startsWith(c.sha.slice(0, 12))))?.draft ?? (!report.bugDrafts && i === draftIndex ? report.bugDraft : undefined);
       const ids = patchIdsFor(s, purpose.item!, commits);
       if (author) ev("item-patches", { item: purpose.item!, job: author.job, patches: ids });
+      // What a fix's commits land after, each on its commit's patch (its last one's when it doesn't say), as this import
+      // matched them: by position before it, a commit its author moved would give it to another patch. Each report says
+      // what its commits need now: what an earlier one said and this one doesn't is gone.
+      if (report.landsAfter && (report.state === "fix verified locally" || report.state === "not reproduced")) {
+        const landsAfter = report.landsAfter;
+        const patchOf = (l: InvestigateReport["landsAfter"][number]) => {
+          const i = l.commit ? commits.findIndex((c) => c.sha.startsWith(l.commit!.slice(0, 12)) || l.commit!.startsWith(c.sha.slice(0, 12))) : -1;
+          return ids[i < 0 ? ids.length - 1 : i];
+        };
+        for (const p of Object.values(s.patches).filter((x) => x.item === purpose.item)) {
+          for (const d of p.deps.filter((d) => d.source === "agent" && !landsAfter.some((l) => patchOf(l) === p.id && l.what === d.reported))) ev("dep-removed", { patch: p.id, needs: d.reported! });
+        }
+        for (const l of landsAfter) ev("dep", { dep: { patch: patchOf(l), needs: l.what, kind: "hard", reason: l.reason, source: "agent" } });
+      }
       commits.forEach((c, i) => {
         const id = ids[i];
         const existing = s.patches[id];
@@ -594,18 +608,7 @@ function authorReport(input: HandlerInput, ev: <T extends EventInput["type"]>(ty
       // A decision it leaves to you: answered on its group's row, which resumes it.
       // Not one you already let its patch go ahead without answering.
       if (r.question && !(input.state.wentAhead?.[item] ?? []).some((q) => firstLine(q) === firstLine(r.question!))) ev("needs-user", { key: `question:${job.job}`, action: "Its author asks you", detail: r.question.slice(0, 1500), job: job.job, item });
-      if (reported !== "fix verified locally") return;
-      // Each on the patch of the commit that needs it (its last one when it doesn't say).
-      const last = Math.max(0, r.commits.length - 1);
-      const patchOf = (l: InvestigateReport["landsAfter"][number]) => {
-        const i = l.commit ? r.commits.findIndex((c) => c.startsWith(l.commit!.slice(0, 12)) || l.commit!.startsWith(c.slice(0, 12))) : -1;
-        return patchAt(input.state, item, undefined, i < 0 ? last : i);
-      };
-      // Each report says what its commits need now: what an earlier one said and this one doesn't is gone.
-      for (const p of Object.values(input.state.patches).filter((x) => x.item === item)) {
-        for (const d of p.deps.filter((d) => d.source === "agent" && !r.landsAfter.some((l) => patchOf(l) === p.id && l.what === d.reported))) ev("dep-removed", { patch: p.id, needs: d.reported! });
-      }
-      for (const l of r.landsAfter) ev("dep", { dep: { patch: patchOf(l), needs: l.what, kind: "hard", reason: l.reason, source: "agent" } });
+      // What its commits land after goes on their patches once its import says which patch each commit is.
       return;
     }
     case "write-annotation-patches": {
