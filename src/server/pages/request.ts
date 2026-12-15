@@ -146,20 +146,16 @@ function askedPush(r: RequestState): Html | null {
   if (text === undefined || at === undefined || /^Verify the fix of .* found broken by it \(|, whose author changed its code since its last try push \(/.test(text)) return null;
   if (Object.values(r.pushes).some((p) => p.plannedAt !== undefined && p.plannedAt > at)) return null;
   const stacked = new Set(Object.values(r.stacks).flatMap((s) => s.order.map((pid) => r.patches[pid]?.item)));
-  const asksYou = (i: ItemView) => r.needsUser.some((n) => n.item === i.id && (n.key.startsWith("question:") || n.key.startsWith("disagrees:")));
+  const asksYou = (i: ItemView) => r.needsUser.some((n) => n.item === i.id && (n.key.startsWith("question:") || n.key.startsWith("disagrees:") || n.key.startsWith("approve-push:")));
   const waiting = Object.values(r.items).filter((i) => stacked.has(i.id) && !SETTLED.includes(i.state) && !asksYou(i));
   const why = (i: ItemView) => r.needsUser.find((n) => n.item === i.id)?.action.toLowerCase() ?? i.state;
-  // A push one of its items' authors asked for (its reviewer's, say) goes first: yours carries what it finds.
-  const theirs = r.needsUser.filter((n) => n.key.startsWith("approve-push:") && n.item !== undefined && stacked.has(n.item));
   const running = Object.values(r.jobs).filter((j) => j.endedAt === undefined);
   // Its items' own pushes, still being planned (their jobs name the item, not the stack).
   const theirsPlanned = [...new Set(running.filter((j) => j.item !== undefined && stacked.has(j.item) && (j.purpose?.push !== undefined || /^(plan|try-branch):(asked|debug)/.test(j.purpose?.key ?? ""))).map((j) => j.item!))];
   const planning = running.some((j) => j.item === undefined && (j.purpose?.stack !== undefined || j.purpose?.push !== undefined));
   const state = waiting.length
     ? `planned once ${waiting.map((i) => `${groupLabel(r, i)} (${why(i)})`).join(", ")} ${waiting.length === 1 ? "is" : "are"} settled`
-    : theirs.length
-      ? `planned once you've approved or declined ${theirs.map((n) => `the try push ${groupLabel(r, r.items[n.item!])}'s author asked for`).join(", ")}, above`
-      : theirsPlanned.length
+    : theirsPlanned.length
         ? `planned after ${theirsPlanned.map((i) => `the try push ${groupLabel(r, r.items[i])}'s author asked for`).join(", ")}, being planned now`
         : planning
         ? "being planned"

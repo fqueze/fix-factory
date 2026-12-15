@@ -2812,9 +2812,10 @@ class Planner {
       const outside = (i: ItemView) => existing !== undefined && existing.order.some((pid) => this.s.patches[pid]?.revision !== undefined) && !existing.order.some((pid) => this.s.patches[pid]?.item === i.id);
       // An item whose asked try push isn't answered yet is still being fixed.
       const unsettled = items.filter((i) => (!SETTLED.includes(i.state) || this.pendingAsk(i)) && !outside(i));
-      // Only for a try push you ask for: a submitted stack whose unsettled items only wait for your answer, their
-      // patches as the stack has them (their new commits wait for your answer).
-      const asksYou = (i: ItemView) => this.s.needsUser.some((n) => n.item === i.id && (n.key.startsWith("question:") || n.key.startsWith("disagrees:")));
+      // Only for a try push you ask for: a submitted stack whose unsettled items only wait for your answer (a question,
+      // or your approval of a try push their author asked for), their patches as the stack has them (their new commits
+      // wait for your answer).
+      const asksYou = (i: ItemView) => this.s.needsUser.some((n) => n.item === i.id && (n.key.startsWith("question:") || n.key.startsWith("disagrees:") || n.key.startsWith("approve-push:")));
       const held = unsettled.length > 0;
       if (held && !(existing?.order.some((pid) => this.s.patches[pid]?.revision !== undefined) && unsettled.every(asksYou))) continue;
       const patches: StackInfo["patches"] = [];

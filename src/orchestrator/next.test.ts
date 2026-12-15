@@ -5893,6 +5893,27 @@ describe("9. a try push of a submitted stack", () => {
     assert.equal(sc.state().patches["p-test-a"].sha, sent);
   });
 
+  it("you ask for doesn't wait for your approval of a try push a work item's author asked for", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("needs-review", [], "pending") });
+    sc.settle();
+    const plan = resumeAuthorPlan(sc.state(), sc.view(), "i-test-a", "continue", { message: "push it" }, "investigating");
+    assert.ok(plan && plan !== "busy");
+    plan.purpose.key = "author:i-test-a:continue:c-9";
+    sc.startJob(plan);
+    sc.complete("author:i-test-a:continue:c-9", { report: fixed([sha("9")], { tryRequest: "test_a.js on linux debug", tryCommits: [sha("8")] }) });
+    sc.settle();
+    sc.complete("wt:asked", { output: { name: `${ID}-asked`, path: `/wt/${ID}-asked`, branch: `${ID}-asked` } });
+    const keys = sc.settle();
+    sc.complete(keys.find((k) => k.startsWith("try-branch:asked:"))!, { output: { branch: "b", head: sha("7") } });
+    sc.complete(sc.settle().find((k) => k.startsWith("plan:asked:"))!, { report: { pushes: [{ purpose: "p", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    sc.complete(sc.settle().find((k) => k.startsWith("dry-run:"))!, { output: { command: ["./mach", "try", "fuzzy"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [], warnings: [] } });
+    sc.settle();
+    assert.ok(sc.open().some((k) => k.startsWith("approve-push:test-a-ask-")), "its author's push waits for you");
+    command(sc, { cmd: "verify-stack", reason: "the amended patch" });
+    assert.ok(sc.settle().some((k) => k.startsWith("since:root:")), "yours is planned");
+  });
+
   it("is planned when you ask, once, without the step going back", () => {
     const sc = inReview();
     sc.complete("poll:0", { output: polled("needs-review", [], "pending") });
