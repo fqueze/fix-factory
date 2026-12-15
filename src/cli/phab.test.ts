@@ -287,6 +287,7 @@ test("poll: a comment by an application (Herald) is by its name", async () => {
   };
   const [d333041] = await poll([333041, 329684], byHerald);
   assert.equal(d333041.comments.find((c) => c.id === 1767070)?.author, "Herald");
+  assert.equal(d333041.comments.find((c) => c.id === 1767070)?.app, true);
 });
 
 test("poll: a comment says what its submit did to the revision", async () => {

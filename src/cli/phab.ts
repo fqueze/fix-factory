@@ -169,7 +169,8 @@ export interface PolledComment extends InlineComment {
 // 4: an application's name (Herald) rather than its PHID.
 // 5: what each comment's submit did (accept, request changes).
 // 6: a comment's text as written, its label ({nav, icon=…, name=note:}) kept for the page to draw as Phabricator does.
-export const POLL_READING = 6;
+// 7: an application's comment says so (app), its name no longer telling it from a user's.
+export const POLL_READING = 7;
 
 export interface PollResult {
   revision: number;
@@ -185,6 +186,8 @@ export interface PollResult {
   parent?: number; // the revision under it in its stack on Phabricator (how Phabricator lists the stack)
   modified?: number; // Phabricator's dateModified: unchanged since a poll, that poll's result stands
 }
+
+const app = (phid: string) => (phid.startsWith("PHID-APPS-") ? { app: true as const } : {});
 
 async function names(conduit: Conduit, phids: string[]): Promise<Map<string, string>> {
   const map = new Map<string, string>();
@@ -311,6 +314,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
         const comment: PolledComment = {
           id: c.id,
           author: nameOf.get(c.authorPHID) ?? c.authorPHID,
+          ...app(c.authorPHID),
           file: f.path,
           line: f.line,
           length: f.length,
@@ -332,7 +336,7 @@ async function pollChanged(revisions: number[], revs: any[], all: any[], conduit
     for (const t of (txnsByRev.get(id) ?? []).filter((t) => t.type === "comment")) {
       for (const c of t.comments) {
         if (c.removed) continue;
-        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, length: 0, text: c.content.raw.trim(), ...submit(t), done: c.dateCreated < diffAt });
+        comments.push({ id: c.id, author: nameOf.get(c.authorPHID) ?? c.authorPHID, ...app(c.authorPHID), length: 0, text: c.content.raw.trim(), ...submit(t), done: c.dateCreated < diffAt });
       }
     }
     comments.sort((a, b) => (a.file ?? "").localeCompare(b.file ?? "") || (a.line ?? 0) - (b.line ?? 0) || a.id - b.id);

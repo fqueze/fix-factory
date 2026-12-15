@@ -12,7 +12,7 @@ test("an accepted patch's comments count as addressed once its author's run hand
 
 test("Phabricator's own applications (Herald) aren't reviewers", () => {
   const p = { id: "p", review: { status: "accepted", author: "florian", reviewers: [], comments: [] } } as unknown as PatchView;
-  assert.equal(isReviewComment(p, { id: 1, author: "PHID-APPS-PhabricatorHeraldApplication", text: "set a testing tag", done: false }), false);
+  assert.equal(isReviewComment(p, { id: 1, author: "Herald", app: true, text: "set a testing tag", done: false }), false);
   assert.equal(isReviewComment(p, { id: 2, author: "emilio", text: "why?", done: false }), true);
 });
 

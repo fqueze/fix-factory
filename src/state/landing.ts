@@ -7,8 +7,8 @@ import type { InlineComment, PatchView, RequestState } from "../types.ts";
 export function isReviewComment(p: PatchView, c: InlineComment): boolean {
   // Its summary comment only restates its inline findings.
   if (c.author === "reviewhelper-bot") return c.file !== undefined;
-  // Other bots (lint results), and Phabricator's own applications (Herald asking for a testing tag), which have no user name.
-  if (/bot$/i.test(c.author) || c.author.startsWith("PHID-APPS-")) return false;
+  // Other bots (lint results), and Phabricator's own applications (Herald asking for a testing tag).
+  if (/bot$/i.test(c.author) || c.app) return false;
   return p.review?.author !== undefined ? c.author !== p.review.author : (p.review?.reviewers ?? []).some((r) => r.name === c.author);
 }
 

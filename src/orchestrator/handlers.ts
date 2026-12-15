@@ -645,6 +645,7 @@ function toInline(c: PollResult["comments"][number], kind: InlineComment["kind"]
   return {
     id: c.id,
     author: c.author,
+    ...(c.app ? { app: c.app } : {}),
     ...(c.file ? { file: c.file } : {}),
     ...(c.line ? { line: c.line } : {}),
     ...(c.length ? { length: c.length } : {}),

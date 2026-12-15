@@ -228,7 +228,7 @@ function phabComments(p: PatchView, sha: string, lines: Lines): AnnotationCommen
         ...(draft !== undefined ? { draftReply: draft } : {}),
         state: c.done || r === "done" ? "done" : r === "ignore" ? "ignored" : r === "address" || isAnswered(p, c) ? "addressed" : "open",
         // A human reviewer's comment is yours to mark done, as on Phabricator; a bot's isn't.
-        responses: [...(isBot(c.author) ? [] : (["done"] as const)), "address", "reply", "ignore"],
+        responses: [...(isBot(c.author) || c.app ? [] : (["done"] as const)), "address", "reply", "ignore"],
       };
     });
 }

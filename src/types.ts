@@ -130,6 +130,7 @@ export interface ReviewerStatus {
 export interface InlineComment {
   id: number; // Phabricator inline id, for D…#inline-N links
   author: string;
+  app?: true; // written by a Phabricator application (Herald asking for a testing tag), not a user
   file?: string;
   line?: number;
   length?: number; // how many lines it is on, from line (940 and 9: 940–948)
