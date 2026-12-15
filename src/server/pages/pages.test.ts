@@ -1033,7 +1033,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     for (const [n, p] of Object.values(r.patches).entries()) p.revision = 100 + n;
     const h = renderRequest(r, ctx, true).value;
     const heading = (name: string) => {
-      const at = h.indexOf(`<span class="sec-name">${name} (`);
+      const at = h.search(new RegExp(`<span class="sec-name"[^>]*>${name} \\(`));
       return h.slice(at, h.indexOf("</h3>", at));
     };
     assert.match(heading("Try pushes"), /<span class="checks sec-check"><span class="bad">(no try push|try not complete and green)<\/span><\/span>[^]*data-ask-push/);
@@ -1487,10 +1487,10 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.items["i-new"] = { ...first, id: "i-new", state: "waiting for review" };
     const h = renderRequest(r, ctx, true).value;
     const notYet = h.indexOf("<h3>Not in a stack yet</h3>");
-    const landed = h.indexOf('<h3 class="sec-head"><span class="sec-name">Landed (');
+    const landed = h.search(/<h3 class="sec-head"><span class="sec-name"[^>]*>Landed \(/);
     assert.ok(notYet >= 0 && notYet < h.indexOf('data-item="i-new"') && h.indexOf('data-item="i-new"') < landed && landed < h.indexOf('data-item="i-gone"'));
     assert.doesNotMatch(expanded("r-20260930-errorsummary"), /Not in a stack yet/);
-    assert.match(expanded("r-20260930-errorsummary"), /<h3 class="sec-head"><span class="sec-name">Landed \(\d+\)<\/span>/);
+    assert.match(expanded("r-20260930-errorsummary"), /<h3 class="sec-head"><span class="sec-name" title="\d+ patch(es)? from \d+ work items?">Landed \(\d+\)<\/span>/);
   });
 
   it("a landed patch leaves its stack; a stack with no patch left isn't shown, its groups are under Landed", () => {
@@ -1501,7 +1501,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.patches["p-m1"].review!.status = "published";
     const h = renderRequest(r, ctx, true).value;
     assert.doesNotMatch(h, />moz-phab submit</);
-    const landed = h.indexOf('<h3 class="sec-head"><span class="sec-name">Landed (');
+    const landed = h.search(/<h3 class="sec-head"><span class="sec-name"[^>]*>Landed \(/);
     assert.ok(landed >= 0 && landed < h.indexOf('id="patch-p-m1"') && landed < h.indexOf('id="patch-p-m2"'));
   });
 

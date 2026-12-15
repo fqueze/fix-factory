@@ -129,11 +129,16 @@ export function requestSummary(r: RequestState): string {
 
 // What landed, newest first: the first five, the others a click away (with the page: they're few). Its heading folds
 // it all (client.js), the fold remembered as an open one is.
-function landedSection(r: RequestState, ctx: RenderContext, rows: Html[], cost: { usd: number; running: boolean }): Html {
+function landedSection(r: RequestState, ctx: RenderContext, rows: Html[], cost: { usd: number; running: boolean }, count: { patches: number; items: number }): Html {
   const rest = rows.slice(LANDED_SHOWN);
-  return foldSection(r, ctx, "landed", "landed-section", sectionHead("Landed", rows.length, cost), html`<div class="landed-rows compact-rows"><div class="rows">${rows.slice(0, LANDED_SHOWN)}</div>${
+  return foldSection(r, ctx, "landed", "landed-section", sectionHead("Landed", count.patches, cost, null, null, patchesOf(count)), html`<div class="landed-rows compact-rows"><div class="rows">${rows.slice(0, LANDED_SHOWN)}</div>${
     rest.length ? html`<details class="fold rest" data-fold="landed-rest"><summary>+${rest.length} more</summary><div class="rows">${rest}</div></details>` : null
   }</div>`);
+}
+
+// A section's count, its patches, said with the work items they're from.
+function patchesOf(c: { patches: number; items: number; patchless?: number }): string {
+  return `${plural(c.patches, "patch", "patches")} from ${plural(c.items - (c.patchless ?? 0), "work item")}${c.patchless ? `, and ${plural(c.patchless, "work item")} without a patch yet` : ""}`;
 }
 
 // The try push of the stack you asked for (Push to try…), until a push is planned since: what it waits for. The planner
@@ -171,8 +176,9 @@ function foldSection(r: RequestState, ctx: RenderContext, name: string, cls: str
 
 // A section's heading, Landed's or Closed's: what's in it, how many, and their cost where its rows have theirs.
 // beforeCost: at its right end, before its cost.
-function sectionHead(name: string, n: number, cost?: { usd: number; running: boolean }, extra?: Html | null, beforeCost?: Html | null): Html {
-  return html`<span class="sec-name">${name} (${n})</span>${extra ?? null}${beforeCost ?? null}${cost && cost.usd > 0 ? html`<span class="sec-cost">${shownCost(cost)}</span>` : null}`;
+// tip: what its count counts, when it isn't plain (patches from how many work items).
+function sectionHead(name: string, n: number, cost?: { usd: number; running: boolean }, extra?: Html | null, beforeCost?: Html | null, tip?: string): Html {
+  return html`<span class="sec-name"${tip ? html` title="${tip}"` : null}>${name} (${n})</span>${extra ?? null}${beforeCost ?? null}${cost && cost.usd > 0 ? html`<span class="sec-cost">${shownCost(cost)}</span>` : null}`;
 }
 const LANDED_SHOWN = 5;
 
@@ -251,6 +257,11 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
   const toStack = items.filter((i) => i.state !== "waiting for a try repro");
   const open = toStack.filter((i) => itemBucket(r, i, ctx) !== "closed");
   // What's worked on: a row each (a patch of a stack, or a work item not in one), by its work item for its cost.
+  // Counted by patch, a work item without one yet counting as one.
+  const wipPatches = [...stacks.flatMap((s) => livePatches(r, s).filter((p) => !isDropped(r, p))), ...loose, ...[...repro, ...open].flatMap((i) => own(i).filter((p) => !isLanded(r, p)))];
+  const patchless = [...repro, ...open].filter((i) => !own(i).some((p) => !isLanded(r, p))).length;
+  const wipCount = { patches: wipPatches.length, items: new Set(wipPatches.map((p) => p.item ?? p.id)).size + patchless, patchless };
+  const landedCount = { patches: [...landed.flatMap((i) => own(i).filter((p) => isLanded(r, p))), ...partly].length, items: landed.length + new Set(partly.map((p) => p.item)).size };
   const wip = [...stacks.flatMap((s) => livePatches(r, s).filter((p) => !isDropped(r, p))), ...loose].map((p) => p.item).concat([...repro, ...open].map((i) => i.id));
   return html`<div class="rbody">
     ${top.length ? html`<div class="rtop">${top}</div>` : null}
@@ -261,7 +272,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
           "wip",
           "wip-section",
           // One stack: its patches' viewer is for what's in progress (landed ones aren't in it).
-          sectionHead("Work in progress", wip.length, costOf(r, [...new Set(wip.flatMap((x) => (x === undefined ? [] : r.items[x]?.jobs ?? [])))].map((j) => r.jobs[j]), ctx), null, one ? html`<span class="sec-link">${submitControls(r, one, back, ctx, !trySection)}${testPlansPanel(r, one, ctx)}${stackViewerLink(r, one)}</span>` : null),
+          sectionHead("Work in progress", wipCount.patches + patchless, costOf(r, [...new Set(wip.flatMap((x) => (x === undefined ? [] : r.items[x]?.jobs ?? [])))].map((j) => r.jobs[j]), ctx), null, one ? html`<span class="sec-link">${submitControls(r, one, back, ctx, !trySection)}${testPlansPanel(r, one, ctx)}${stackViewerLink(r, one)}</span>` : null, patchesOf(wipCount)),
           html`${stacks.map((s) => stackSection(r, s, ctx, stacks.length > 1))}
     ${loose.length ? html`<h3>Patches</h3><div class="rows">${loose.map((p) => patchRow(r, p, ctx))}</div>` : null}
     ${
@@ -271,7 +282,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
     ${open.length ? html`${stacks.length || loose.length ? html`<h3>${notStackedHead(r, open)}</h3>` : null}${groupRows(r, toStack, ctx, false)}` : null}`,
         )
       : null}
-    ${landedRows.length ? landedSection(r, ctx, landedRows.map((x) => x.row), costOf(r, [...new Set([...landed.map((i) => i.id), ...partly.map((p) => p.item!)])].flatMap((i) => r.items[i].jobs.map((j) => r.jobs[j])), ctx)) : null}
+    ${landedRows.length ? landedSection(r, ctx, landedRows.map((x) => x.row), costOf(r, [...new Set([...landed.map((i) => i.id), ...partly.map((p) => p.item!)])].flatMap((i) => r.items[i].jobs.map((j) => r.jobs[j])), ctx), landedCount) : null}
     ${closedSection(handOffs(r, ctx), closedFold(r, items.filter((i) => (itemBucket(r, i, ctx) === "closed" && i.state !== "taken over") || r.movedTo?.[i.id] !== undefined), ctx))}
     ${findingsSection(r, ctx)}
     ${stacks.length || loose.length || items.length || landed.length ? html`<hr class="part">` : null}
