@@ -2315,8 +2315,9 @@ describe("4b. try repro", () => {
   const open = (sc: Scenario) => sc.view().jobs.filter((j) => !j.end && !j.purpose.key.startsWith("test-plan:")).map((j) => j.purpose.key);
   // Groups a (and c, in a/test_c.js, given DEBUG commits) wait for a try repro with DEBUG commit d (and e); b is
   // reviewed: the stack is built with b's patch alone, up to its verify push's try branch.
-  const waitingStack = (two = false, tryCommits?: string[]) => {
-    const groups = [group("ka", "a/test_a.js", "boom"), group("kb", "a/test_b.js", "bang"), ...(two ? [group("kc", "a/test_c.js", "crash")] : [])];
+  // noTasks: its first work item has no failure of its own (one you added: look for others like these).
+  const waitingStack = (two = false, tryCommits?: string[], noTasks = false) => {
+    const groups = [{ ...group("ka", "a/test_a.js", "boom"), ...(noTasks ? { taskIds: [] } : {}) }, group("kb", "a/test_b.js", "bang"), ...(two ? [group("kc", "a/test_c.js", "crash")] : [])];
     const sc = workList(groups);
     for (const g of groups) investigating(sc, `i-${g.tests[0].slice(2, -3).replace("_", "-")}`);
     const repro = (item: string, commit: string) => {
@@ -2689,6 +2690,29 @@ describe("4b. try repro", () => {
     const again = sc.view().jobs.filter((j) => j.purpose.key.startsWith("author:i-test-a:repro:")).at(-1)!;
     assert.notEqual(again.purpose.key, resumed);
     assert.match(sc.plan(again.purpose.key).agent?.message ?? "", /^The factory pushed your DEBUG commits to try on top of the stack: dbg \(2 failures\)\./);
+  });
+
+  it("a push of the stack you asked for, being planned, carries a DEBUG commit asked for meanwhile: no push of its own", () => {
+    const sc = waitingStack();
+    const first = stackPush(sc);
+    sc.add({ type: "try-job-failed", request: ID, push: first, taskId: "T1", jobName: "test-macosx/debug-xpcshell", platform: "mac", result: "testfailed" });
+    sc.add({ type: "try-finished", request: ID, push: first, result: "green", summary: "all green" });
+    sc.settle();
+    command(sc, { cmd: "verify-stack", reason: "the stack with the DEBUG commit" });
+    sc.settle();
+    sc.complete(keyOf(sc, "author:i-test-a:repro:"), { report: askRepro(sha("e")) });
+    sc.settle();
+    assert.deepEqual(debugKeys(sc), [], "the stack's push being planned carries it");
+    const tb = keyOf(sc, "try-branch:root:");
+    assert.deepEqual(sc.plan(tb).cli?.args.slice(-1), [sha("e")]);
+  });
+
+  it("Push now plans a push of their own on top of the stack for a work item without a failure of its own: its DEBUG commit looks for more like the stack's", () => {
+    const sc = waitingStack(false, undefined, true);
+    command(sc, { cmd: "push-debug", item: "i-test-a" });
+    sc.settle();
+    const tb = keyOf(sc, "try-branch:debug:");
+    assert.deepEqual(sc.plan(tb).cli?.args.slice(-4), ["--base", `${ID}-root`, "--leave-conflict", sha("d")]);
   });
 
   it("Push now plans a push of their own on central when the failure was seen on central's code (test-verify)", () => {

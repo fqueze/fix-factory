@@ -3872,10 +3872,11 @@ class Planner {
   // Where a group's failure was seen, by the pushes its tasks failed on: only the stack's ("stack"), the try push the
   // request was made from ("request": also a task no push of its knows, which can only come from there, as a split
   // copies that push without its jobs), a burndown's un-skip push ("unskip"), else central's code (central's history,
-  // test-verify on central).
+  // test-verify on central). A work item without a failure of its own (one you added, looking for more like the
+  // stack's) goes on the stack: its DEBUG commits look for what the stack doesn't fix yet.
   private failureOrigin(item: ItemView): "stack" | "request" | "unskip" | "central" {
     const tasks = item.group.taskIds ?? [];
-    if (!tasks.length) return "central";
+    if (!tasks.length) return this.liveStacks().length ? "stack" : "central";
     const kinds = tasks.map((t) => {
       const pushes = this.view.tryFailures.filter((f) => f.taskId === t).map((f) => f.push);
       if (!pushes.length) return "unknown";
@@ -3917,6 +3918,12 @@ class Planner {
     const these = ask ? groups : at(this.s.step) > at("verify on try") ? groups.filter((g) => !this.reproPushes(g).some(({ p }) => !p.withdrawn && p.declined !== "discarded")) : [];
     if (!these.length || pendingDebugPush(this.s, this.view)) return;
     const st = this.liveStacks()[0];
+    // A push of the stack you asked for, not made yet, carries them (its try branch has them): not one of their own as
+    // well, which would take them off it. Made, or declined by you, it no longer does.
+    const info = st && this.stackInfos.get(st.id);
+    const n = this.s.verifyAsked?.length ?? 0;
+    const askedStack = info !== undefined && n > 0 && !this.pushedSinceAsk(info, n) && !Object.values(this.s.pushes).some((p) => p.id.startsWith(`${info.id}-ask${n}-`) && (p.rev || (p.declined !== undefined && !p.withdrawn && !p.replan)));
+    if (!ask && askedStack) return;
     const origins = new Set(these.map((g) => this.failureOrigin(g.item)));
     const rev = this.s.rev;
     // One base for them all: the one that has the most under it.
