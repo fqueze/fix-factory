@@ -248,7 +248,7 @@
       if (el && root.contains(el) && !el.querySelector(":scope > .rbody[data-lazy]")) {
         // A part of a fix's row (fix-<item>/<part>) is there while its row is: its body may not be loaded yet.
         var fold = key.slice(sp + 1).split("/")[0];
-        var present = Array.prototype.some.call(el.querySelectorAll("details[data-fold], .sec[data-fold]"), function (d) {
+        var present = Array.prototype.some.call(el.querySelectorAll("details[data-fold], .sec[data-fold], .clip[data-fold]"), function (d) {
           return d.dataset.fold === fold;
         });
         if (!present) opened.delete(key);
@@ -271,10 +271,11 @@
   }
   function reopenFolds(root) {
     pasteFields(false);
-    root.querySelectorAll("details.req, details[data-fold], .sec[data-fold]").forEach(function (d) {
+    root.querySelectorAll("details.req, details[data-fold], .sec[data-fold], .clip[data-fold]").forEach(function (d) {
       var key = keyOf(d);
       if (!key) return;
       if (d.matches(".sec")) d.classList.toggle("folded", opened.has(key));
+      else if (d.matches(".clip")) d.classList.toggle("shown", opened.has(key));
       else if (!d.open && opened.has(key)) d.open = true;
       // Rendered for what was open when it was asked for: what you closed since stays closed.
       else if (d.open && !opened.has(key)) d.open = false;
@@ -788,6 +789,20 @@
       if (rest) rest.open = false;
       opened.add(key);
     } else opened.delete(key);
+    saveOpened();
+  });
+
+  // A long diff's button shows it all, or its start again (scrolled back to its top when that's out of view).
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest(".clip > .clip-toggle");
+    if (!button) return;
+    var clip = button.parentElement;
+    var key = keyOf(clip);
+    if (clip.classList.toggle("shown")) opened.add(key);
+    else {
+      opened.delete(key);
+      if (clip.getBoundingClientRect().top < 0) clip.scrollIntoView({ block: "start" });
+    }
     saveOpened();
   });
 

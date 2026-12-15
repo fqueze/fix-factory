@@ -156,6 +156,17 @@ details.row[open]:has(> .under) .patchline .pbug > .bug.tofile { align-self: str
 .box .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .box input { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); flex: 1 1 200px; min-width: 0; }
 pre.diff { margin: 0 0 8px; font: 12px/1.45 ui-monospace, Menlo, monospace; overflow-x: auto; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+/* A long diff, clipped (request.ts diff): one box, its diffstat, then its start fading out above its button. */
+.clip { margin: 0 0 8px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.clip > pre.diff { margin: 0; border: 0; border-radius: 0; padding: 0; background: none; }
+.clip:not(.shown) > pre.diff { max-height: calc(25 * 1.45 * 12px); overflow: hidden; mask-image: linear-gradient(to bottom, #000 55%, transparent); }
+table.diffstat { width: auto; margin: 0 0 6px; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+.clip > .diffstat + pre.diff { border-top: 1px solid var(--border); padding-top: 6px; }
+.diffstat td { padding: 0 12px 0 0; border: 0; text-align: right; } .diffstat td:first-child { text-align: left; }
+.diffstat .total td { border-top: 1px solid var(--border); font-weight: 600; }
+.diffstat .a { color: var(--good); } .diffstat .r { color: var(--critical); }
+.clip > .clip-toggle { display: block; margin: 2px 0 0; }
+.clip:not(.shown) > .clip-toggle > .less, .clip.shown > .clip-toggle > .more { display: none; }
 pre.diff .a { color: var(--good); } pre.diff .r { color: var(--critical); } pre.diff .h { color: var(--text-muted); } pre.diff .rebase { opacity: .45; }
 .comment { border-left: 3px solid var(--border); padding: 2px 8px; margin: 4px 0; font-size: 12px; }
 textarea { width: 100%; font: inherit; font-size: 13px; border: 1px solid var(--border); border-radius: 6px; padding: 6px; background: var(--surface-1); color: var(--text-primary); }

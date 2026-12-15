@@ -1398,7 +1398,7 @@ function sinceApprovedBox(r: RequestState, p: PatchView, ctx: RenderContext): Ht
   const text = job && ctx.readData?.(`jobs/${job.job}/out.log`);
   if (!text) return null;
   const d = (JSON.parse(text) as { diff: string }).diff;
-  return d.trim() ? html`<h4 class="part" title="Against ${p.approved.sha.slice(0, 12)}, the version you approved on ${p.approved.t.slice(0, 16).replace("T", " ")}">Interdiff since you approved it</h4>${diff(d)}` : null;
+  return d.trim() ? html`<h4 class="part" title="Against ${p.approved.sha.slice(0, 12)}, the version you approved on ${p.approved.t.slice(0, 16).replace("T", " ")}">Interdiff since you approved it</h4>${diff(d, `approved-interdiff-${p.id}`)}` : null;
 }
 
 // Interdiff, the comments still to answer, and the drafted replies to post.
@@ -1433,7 +1433,7 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
     return html`<div class="answer sub" title="${said}">handled in the code, not in the stack yet</div>`;
   };
   // Each comment a thread under one bar: the comment, its author's answer, the reply to post.
-  return html`${!changed ? null : html`<h4 class="part">Interdiff</h4>${interdiff === undefined ? html`<div class="sub">${p.interdiffFile} can't be read</div>` : diff(interdiff)}`}${
+  return html`${!changed ? null : html`<h4 class="part">Interdiff</h4>${interdiff === undefined ? html`<div class="sub">${p.interdiffFile} can't be read</div>` : diff(interdiff, `interdiff-${p.id}`)}`}${
     shown.length ? html`<h4 class="part">Review comments</h4>` : null
   }${(() => {
     // Inline comments made with a top-level comment (one submit) go under it, by file, as on Phabricator's timeline;
@@ -1509,8 +1509,26 @@ function replyRows(text: string): number {
   return Math.min(8, text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 110)), 0));
 }
 
-export function diff(text: string): Html {
-  return html`<pre class="diff">${text.split("\n").map((line, i) => {
+// Each file a diff changes, with its lines added and removed (not those that changed only with the base), then their total.
+function diffStat(lines: string[]): Html {
+  const files: { name: string; added: number; removed: number }[] = [];
+  for (const line of lines) {
+    const file = /^diff --git a\/.* b\/(.*)$/.exec(line);
+    if (file) files.push({ name: file[1], added: 0, removed: 0 });
+    else if (files.length && /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)) files.at(-1)![line[0] === "+" ? "added" : "removed"]++;
+  }
+  const row = (name: string, added: number, removed: number) => html`<td>${name}</td><td class="a">${added ? `+${added}` : null}</td><td class="r">${removed ? `−${removed}` : null}</td>`;
+  const sum = (k: "added" | "removed") => files.reduce((n, f) => n + f[k], 0);
+  // Under several files, their total.
+  return html`<table class="diffstat">${files.map((f) => html`<tr>${row(f.name, f.added, f.removed)}</tr>`)}${files.length > 1 ? html`<tr class="total">${row(`${files.length} files changed`, sum("added"), sum("removed"))}</tr>` : null}</table>`;
+}
+
+// Past CLIP_LINES lines, with a fold key (unique in its request): its start, faded out, then a button that shows it
+// all, so what comes after a long one (replies to draft) stays a scroll away.
+const CLIP_LINES = 25;
+export function diff(text: string, fold?: string): Html {
+  const lines = text.split("\n");
+  const pre = html`<pre class="diff">${lines.map((line, i) => {
     const nl = i === 0 ? "" : "\n";
     // An interdiff's line that changed only with the base (stack.ts interdiff): pale, as on Phabricator.
     if (/^~[+-]/.test(line)) {
@@ -1527,6 +1545,8 @@ export function diff(text: string): Html {
     }
     return html`${nl}${line}`;
   })}</pre>`;
+  if (fold === undefined || lines.length <= CLIP_LINES + 10) return pre;
+  return html`<div class="clip" data-fold="${fold}">${diffStat(lines)}${pre}<button type="button" class="btn small clip-toggle"><span class="more">Show all ${lines.length} lines</span><span class="less">Show less</span></button></div>`;
 }
 
 
@@ -1702,7 +1722,7 @@ function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | 
               const text = c.interdiffFile ? ctx.readData?.(c.interdiffFile) : undefined;
               const said = authorSaid(r, c.patch);
               return html`<li><b>${c.status === "new" ? "new" : "changed"}</b>: <a href="#patch-${c.patch}">${title(c.patch)}</a>${said ? html`<div class="sub clamp1" title="${said}">${said}</div>` : null}${
-                text === undefined ? null : html`<details class="fold" data-fold="since-${p.id}-${c.patch}"><summary>Interdiff</summary>${diff(text)}</details>`
+                text === undefined ? null : html`<details class="fold" data-fold="since-${p.id}-${c.patch}"><summary>Interdiff</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details>`
               }</li>`;
             }))}${firstTwo(`since-gone-${p.id}`, changes.removed.map((x) => html`<li><b>gone</b>: ${x.title}</li>`))}</ul>`
       }`

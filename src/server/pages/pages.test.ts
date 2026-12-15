@@ -1302,6 +1302,16 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(h, /interdiffs\/p-sponsored\.diff can't be read/);
   });
 
+  it("clips a long interdiff under its diffstat, a short one shown whole", () => {
+    const long = `diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n${"+added\n".repeat(40)}-removed\n~+rebased`;
+    const h = renderRequest(get("r-20261005-newtab"), { ...ctx, interdiff: () => long }, true).value;
+    assert.match(h, /<div class="clip" data-fold="interdiff-p-sponsored"><table class="diffstat"><tr><td>x\.js<\/td><td class="a">\+40<\/td><td class="r">−1<\/td><\/tr><\/table><pre class="diff">/);
+    assert.match(h, /Show all 46 lines/);
+    const two = renderRequest(get("r-20261005-newtab"), { ...ctx, interdiff: () => `diff --git a/y.js b/y.js\n+one\n-two\n-three\n${long}` }, true).value;
+    assert.match(two, /<tr class="total"><td>2 files changed<\/td><td class="a">\+41<\/td><td class="r">−3<\/td><\/tr><\/table>/);
+    assert.doesNotMatch(renderRequest(get("r-20261005-newtab"), ctx, true).value, /class="clip"/);
+  });
+
   it("9. review comments: reviewers, interdiff, draft reply with Copy reply and Open comment", () => {
     const h = expanded("r-20261005-newtab");
     assert.match(h, /<a class="phab" href="https:\/\/phabricator\.services\.mozilla\.com\/D327101" title="D327101"/);
