@@ -32,6 +32,20 @@ function get(id: string): RequestState {
 }
 
 // The row of a group (item-<id>) or patch (patch-<id>), up to the next row.
+// A fix of several patches: its rows, up to the end of its box.
+function fixOf(h: string, id: string): string {
+  const start = h.indexOf(`<div class="fixrow" id="${id}"`);
+  assert.ok(start >= 0, id);
+  const tags = /<div\b|<\/div>/g;
+  tags.lastIndex = start;
+  let depth = 0;
+  for (let m = tags.exec(h); m; m = tags.exec(h)) {
+    depth += m[0] === "</div>" ? -1 : 1;
+    if (depth === 0) return h.slice(start, tags.lastIndex);
+  }
+  return h.slice(start);
+}
+
 function rowOf(h: string, id: string): string {
   const m = new RegExp(`<details class="row(?: you)?(?: b-[a-z-]+)?" id="${id}"`).exec(h);
   assert.ok(m, id);
@@ -594,34 +608,31 @@ describe("one fixture per step of docs/MVP.md", () => {
     if (st) st.order.splice(st.order.indexOf("p-close") + 1, 0, "p-close2");
     r.needsUser.push({ key: "note:close", action: "Something odd", detail: "look at it", item: "i-close", since: r.createdAt });
     const h = renderRequest(r, ctx, true).value;
-    const fix = rowOf(h, "fix-i-close");
-    const summary = fix.slice(0, fix.indexOf("</summary>"));
-    assert.equal(summary.split('class="st ').length - 1, 1, "one icon");
-    assert.match(summary, /<span class="name" title="[^"]*"><span class="patchlines">/, "its name is its patches' titles");
-    assert.match(summary, /<span class="state">[^]*fixes <b>/, "the fix's state once");
-    assert.match(summary, /<span class="patchline" id="patch-p-close2" data-patch="p-close2">[^]*Second part/, "each patch on a line, unopened");
-    assert.match(summary, /<span class="patchline" id="patch-p-close" data-patch="p-close">/);
+    const fix = fixOf(h, "fix-i-close");
+    const rows = fix.split('<details class="row').slice(1);
+    assert.equal(rows.length, 3, "a row per patch, then the fix's");
+    assert.equal(fix.split('class="st ').length - 1, 1, "one icon");
+    assert.match(rows[0], /^(?: you)? b-[a-z-]+" data-patch="p-close" data-fold="fix-i-close\/p-close"><summary><span class="st [^]*<span class="patchline" id="patch-p-close" data-patch="p-close">/);
+    assert.match(rows[1], /^(?: you)? b-[a-z-]+" data-patch="p-close2" data-fold="fix-i-close\/p-close2"><summary><span><\/span>[^]*<span class="patchline" id="patch-p-close2" data-patch="p-close2">[^]*Second part/, "each patch on a line of its own");
+    assert.match(rows[2], /^(?: you)? b-[a-z-]+" data-fix="i-close" data-fold="fix-i-close"><summary><span><\/span>[^]*<span class="state">[^]*fixes <b>/, "then what it fixes, once");
     assert.equal(h.split('<div class="ask-you">').length - 1 - (renderRequest(get(T), ctx, true).value.split('<div class="ask-you">').length - 1), 1, "its question once");
     assert.doesNotMatch(h, /<details class="row[^"]*" id="patch-p-close/, "no row of their own");
     // A filed bug they share, on each line.
-    assert.equal(summary.split('class="pbug"').length - 1, 2, "on each line");
-    assert.match(summary, /<span class="pbug" style="--span: 1">/);
-    assert.doesNotMatch(summary, /same bug/);
+    assert.equal(fix.split('class="pbug"').length - 1, 2, "on each line");
+    assert.doesNotMatch(fix, /same bug/);
   });
 
-  it("opens a fix of two patches with each patch's parts after its line, then the fix's own", () => {
+  it("opens a patch of a fix of two under its own line, and the fix's own parts under its line", () => {
     const T = "r-20261013-tab-failures";
     const r = structuredClone(get(T));
     r.patches["p-close2"] = { ...r.patches["p-close"], id: "p-close2", sha: "e".repeat(40), title: "Bug 2 - Second part, r=dao.", testPlan: undefined, review: undefined };
     const st = Object.values(r.stacks).find((x) => x.order.includes("p-close"));
     if (st) st.order.splice(st.order.indexOf("p-close") + 1, 0, "p-close2");
-    const fix = rowOf(renderRequest(r, { ...ctx, openFolds: new Map([[T, new Set(["fix-i-close"])]]) }, true).value, "fix-i-close");
-    const body = fix.slice(fix.indexOf('<div class="rowbody">'));
-    const parts = body.split(/<div class="(?:ppart|ipart)">/).slice(1);
-    assert.equal(parts.length, 3, "a part per patch, then the fix's");
-    assert.doesNotMatch(parts[0], /class="patchline"/, "the first patch's line is the row's");
-    assert.match(parts[1], /^<div class="name pline"><span class="patchlines"><span class="patchline" data-patch="p-close2">[^]*Second part[^]*No test plan, review or comment on this patch yet/);
-    assert.match(parts[2], /^<div class="lines"><span class="state">[^]*fixes <b>[^]*What the factory did/);
+    const fix = fixOf(renderRequest(r, { ...ctx, openFolds: new Map([[T, new Set(["fix-i-close", "fix-i-close/p-close2"])]]) }, true).value, "fix-i-close");
+    const rows = fix.split('<details class="row').slice(1);
+    assert.match(rows[0], /data-fold="fix-i-close\/p-close"><summary>[^]*<div class="rowbody"><div class="lazy"/, "closed, its parts loaded once opened");
+    assert.match(rows[1], /data-fold="fix-i-close\/p-close2" open><summary>[^]*Second part[^]*<div class="rowbody">[^]*No test plan, review or comment on this patch yet/, "open, as you left it");
+    assert.match(rows[2], /data-fold="fix-i-close" open><summary>[^]*fixes <b>[^]*<div class="rowbody">[^]*What the factory did/);
     assert.equal(fix.split('id="patch-p-close2"').length - 1, 1, "its anchor once");
   });
 
@@ -1523,7 +1534,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     first.revision = 901;
     first.review = { revision: 901, status: "accepted", reviewers: [{ name: "smaug", status: "accepted" }], comments: [] };
     second.review = { revision: 902, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }], comments: [] };
-    const row = rowOf(renderRequest(r, ctx, true).value, `fix-${first.item}`);
+    const row = fixOf(renderRequest(r, ctx, true).value, `fix-${first.item}`);
     assert.match(row, /<span class="st review"/);
   });
 
@@ -2108,7 +2119,7 @@ describe("test plan", () => {
     const r = structuredClone(get("r-20261005-newtab"));
     r.patches["p-panel"].testPlan = "- Widened the race in `foo()`: 6/6, 0/20 with the fix.";
     let row = rowOf(renderRequest(r, ctx, true).value, "patch-p-panel");
-    assert.ok(row.indexOf('<h4 class="part">Test plan</h4>') > row.indexOf('<h4 class="part">The failure</h4>'), "after the failure");
+    assert.ok(row.indexOf('<h4 class="part">Test plan</h4>') < row.indexOf('<div class="shared">') && row.indexOf('<div class="shared">') < row.indexOf('<h4 class="part">The failure</h4>'), "the patch's, before its item's failure");
     assert.match(row, /<div class="testplan"><div class="md"><ul><li>Widened the race in <code>foo\(\)<\/code>: 6\/6, 0\/20 with the fix\.<\/li><\/ul><\/div><form class="cmd revise joined"/);
     assert.match(row, /<textarea hidden id="test-plan-p-panel">- Widened the race in `foo\(\)`: 6\/6, 0\/20 with the fix\.<\/textarea>/);
     assert.match(row, /<form class="cmd revise joined"[^]*?<button type="button" class="btn small" data-copy="test-plan-p-panel">Copy<\/button><textarea name="text"/, "Copy left of the box to revise it");

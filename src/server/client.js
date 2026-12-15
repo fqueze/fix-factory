@@ -202,9 +202,6 @@
   // scrolls to it: inside a closed one, it would land wherever that fold is. Its dropdown closes.
   function goTo(target) {
     for (var d = target.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
-    // A patch of a fix of several, not its first: its line, open, is the one in the row's body (once loaded).
-    var row = target.matches(".patchline") && target.closest("details.row[data-item]");
-    if (row) target = row.querySelector('.rowbody .patchline[data-patch="' + CSS.escape(target.dataset.patch) + '"]') || target;
     // A patch's line is laid out by its parts (display: contents), so has no box to scroll to: its first part has.
     while (getComputedStyle(target).display === "contents" && target.firstElementChild) target = target.firstElementChild;
     target.scrollIntoView();
@@ -213,7 +210,7 @@
     var a = event.target.closest && event.target.closest('a[href^="#"]');
     var id = a && a.hash.length > 1 && decodeURIComponent(a.hash.slice(1));
     // An item's row is a patch row (fix-<item>) once it has patches: a link to item-<item> goes there.
-    var target = id && (document.getElementById(id) || (id.startsWith("item-") && document.querySelector('details.row[data-item="' + CSS.escape(id.slice(5)) + '"]')));
+    var target = id && (document.getElementById(id) || (id.startsWith("item-") && document.querySelector('[data-item="' + CSS.escape(id.slice(5)) + '"]')));
     if (!target) return;
     event.preventDefault();
     a.blur();
@@ -282,6 +279,17 @@
     });
     saveOpened();
   }
+  // A fix of several patches: its line, under its patches', opens with one of them and closes with the last.
+  document.addEventListener("click", function (event) {
+    var t = event.target;
+    if (!t.closest || t.closest("a, button, input, textarea, select, label, details.menu")) return;
+    var patch = t.closest(".fixrow > details.row[data-patch]");
+    if (!patch || !t.closest(".fixrow > details.row > summary")) return;
+    var fix = patch.parentElement.querySelector(":scope > details.row[data-fix]");
+    var others = patch.parentElement.querySelectorAll(":scope > details.row[data-patch][open]");
+    if (!patch.open) fix.open = true;
+    else if (others.length === 1) fix.open = false;
+  });
   document.addEventListener(
     "toggle",
     function (event) {

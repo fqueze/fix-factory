@@ -476,6 +476,7 @@ interface Row {
   fold: string;
   cls: StateClass;
   tip?: string; // what its icon means, when not what it means for a group or patch
+  noIcon?: boolean; // a fix's line after its first: the fix's icon is on its first
   name: Html;
   title: string;
   end: Html | null;
@@ -495,7 +496,7 @@ interface Row {
 // from its label; its state and trust lines then move under the box.
 function row(x: Row): Html {
   const lines = html`<span class="state">${x.state}</span>${x.flag ? html`<span class="rowflag">${x.flag}</span>` : null}${x.trust ? html`<span class="trust">${x.trust}</span>` : null}`;
-  const d = html`<details class="row${x.you ? " you" : null}${x.bucket ? ` b-${x.bucket.replaceAll(" ", "-")}` : null}" ${x.anchor} data-fold="${x.fold}"><summary><span class="st ${x.cls}" title="${x.tip ?? ICON_TIPS[x.cls]}"></span><span class="name" title="${x.title}">${x.name}</span><span class="end">${x.end}</span>${lines}${
+  const d = html`<details class="row${x.you ? " you" : null}${x.bucket ? ` b-${x.bucket.replaceAll(" ", "-")}` : null}" ${x.anchor} data-fold="${x.fold}"><summary>${x.noIcon ? html`<span></span>` : html`<span class="st ${x.cls}" title="${x.tip ?? ICON_TIPS[x.cls]}"></span>`}<span class="name" title="${x.title}">${x.name}</span><span class="end">${x.end}</span>${lines}${
     x.warn ? html`<span class="warn">${x.warn}</span>` : null
   }</summary>${x.under ? html`<div class="under">${x.under}<div class="lines">${raw(lines.value.replace(/ id="patch-[^"]*"/g, ""))}</div></div>` : null}<div class="rowbody">${
     typeof x.body === "function" ? (x.lazy ? foldContent(x.lazy.r, x.lazy.ctx, x.fold, x.body) : x.body()) : x.body
@@ -831,8 +832,6 @@ function patchParts(r: RequestState, p: PatchView, ctx: RenderContext) {
     }<span class="ptitle">${patchTitle(p)}</span>`,
     // On a fix's row: its bug, once for the patches that share it, then its revision and title.
     bug: first.id === p.id ? bugLabel(r, p, ctx) : bugLabel(r, first, ctx),
-    // A filed bug is on each of its patches' lines; one to file, on the first, its box under it.
-    bugKey: hasBug(p) ? `bug ${p.bug} ${p.id}` : `draft ${first.id}`,
     phab: p.revision ? html`<a class="phab" href="${phabUrl(p.revision)}" title="D${p.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null,
     title: html`${patchTitle(p)}`,
     end: html`${hoverInfo(r, p, item, ctx)}${viewLink(r, p)}`,
@@ -910,9 +909,15 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
     })(),
     under: parts.under,
     lazy: { r, ctx },
-    body: () => html`${item ? whyPart(r, item) : null}${item ? debugCommitsHtml(r, item) : null}${parts.body()}${controls && !sentence?.ask ? html`<div class="jobctl">${controls}</div>` : null}${
-      item ? html`<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}${talkBox(r, item, ctx, p)}` : null
-    }`,
+    // The patch's own parts, then its item's, set off by a line, as on a fix of several patches.
+    body: () =>
+      html`${parts.body()}${item ? talkBox(r, item, ctx, p) : null}${
+        item
+          ? html`<div class="shared">${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence?.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}</div>`
+          : controls && !sentence?.ask
+            ? html`<div class="jobctl">${controls}</div>`
+            : null
+      }`,
   });
 }
 
@@ -926,60 +931,67 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
   const landable = parts.every((x) => x.landable);
   // Each patch's revision, bug and title where a row's name is, its own links at its end; under it, what's its own (its
   // review, landable, what it waits for you to do), where a row's state is.
-  // A grid row per patch line and per line under it; a bug its patches share is on the first, and opened with its box
-  // under it, spans all of theirs (--span).
-  const gridRows = (n: number) => 1 + (parts[n].status.length ? 1 : 0) + (parts[n].flag ? 1 : 0);
-  const span = (n: number) => {
-    let rows = gridRows(n);
-    for (let k = n + 1; k < ps.length && parts[k].bugKey === parts[n].bugKey; k++) rows += gridRows(k);
-    return rows;
-  };
-  const line = (p: PatchView, n: number, span: number) =>
-    html`<span class="patchline" id="patch-${p.id}" data-patch="${p.id}"><span class="pphab">${parts[n].phab}</span>${
-      span ? html`<span class="pbug" style="--span: ${span}">${parts[n].bug}</span>` : null
-    }<span class="pname" title="${p.title}">${parts[n].title}</span><span class="end">${parts[n].end}</span>${
+  const line = (p: PatchView, n: number) =>
+    html`<span class="patchline" id="patch-${p.id}" data-patch="${p.id}"><span class="pphab">${parts[n].phab}</span><span class="pbug" style="--span: 1">${parts[n].bug}</span><span class="pname" title="${p.title}">${parts[n].title}</span><span class="end">${parts[n].end}</span>${
       parts[n].status.length ? html`<span class="pstate">${join(parts[n].status, " · ")}</span>` : null
     }${parts[n].flag ? html`<span class="rowflag">${parts[n].flag}</span>` : null}</span>`;
-  const names = html`${ps.map((p, n) => line(p, n, n > 0 && parts[n - 1].bugKey === parts[n].bugKey ? 0 : span(n)))}`;
   const stateLine = html`${[
     item.state === "in stack" || item.state === "landed" || item.state === "waiting for review" ? null : html`${stateText(r, item, ctx)}`,
     html`fixes <b>${groupLinks(r, item)}</b>${covered.length ? html` and <b>${join(covered.map((i) => groupLinks(r, i)), ", ")}</b>` : null}`,
   ]
     .filter((x) => x !== null)
     .map((x, i) => (i ? html` · ${x}` : x))}`;
-  const state = html`<span class="state">${stateLine}</span>`;
   const trust = trustLine(r, item, ctx);
   const controls = parts.some((x) => x.bugBoxShown) && r.needsUser.some((n) => ps.some((p) => n.patch === p.id) && actionKind(n, r) === "file-bug") && !otherFlag(r, item) ? null : sentence.controls;
-  return row({
-    you: parts.some((x) => x.yours.some((n) => !selfReview(n, r))) || r.needsUser.some((n) => flagItemOf(r, n) === item.id && !selfReview(n, r)),
-    anchor: html`id="fix-${item.id}" data-item="${item.id}"`,
+  const you = parts.some((x) => x.yours.some((n) => !selfReview(n, r))) || r.needsUser.some((n) => flagItemOf(r, n) === item.id && !selfReview(n, r));
+  const bucket = patchBucket(r, item, ps, landable, ctx);
+  const cls = fixClass(ps, rowClass(r, item, ctx), ctx);
+  // A fold per patch, its line where it is closed: opening one moves nothing above it. Its test plan, comments and
+  // interdiff under its line; then the fix's line (what it fixes), a fold of its own over the fix's evidence and what the
+  // factory did, opened with a patch (client.js).
+  const rows = html`${ps.map((p, n) =>
+    row({
+      you,
+      bucket,
+      anchor: html`data-patch="${p.id}"`,
+      fold: `fix-${item.id}/${p.id}`,
+      cls,
+      noIcon: n > 0,
+      tip: closedTip(r, item) ?? (cls === "wait" ? waitTip(r, item, ctx) : undefined),
+      name: html`<span class="patchlines">${line(p, n)}</span>`,
+      title: p.title,
+      end: n === 0 ? costLabel(r, item, ctx) : null,
+      state: html``,
+      under: parts[n].under,
+      lazy: { r, ctx },
+      body: () => {
+        const b = parts[n].body();
+        return html`${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}`;
+      },
+    }),
+  )}${row({
+    you,
+    bucket,
+    anchor: html`data-fix="${item.id}"`,
     fold: `fix-${item.id}`,
-    bucket: patchBucket(r, item, ps, landable, ctx),
-    cls: fixClass(ps, rowClass(r, item, ctx), ctx),
-    tip: closedTip(r, item) ?? (fixClass(ps, rowClass(r, item, ctx), ctx) === "wait" ? waitTip(r, item, ctx) : undefined),
-    name: html`<span class="patchlines">${names}</span>`,
-    title: ps.map((p) => p.title).join("\n"),
-    end: costLabel(r, item, ctx),
+    cls,
+    noIcon: true,
+    name: html``,
+    title: "",
+    end: null,
     state: stateLine,
     trust,
-    ask: (() => {
-      const group = askBlock(r, item, ctx, [], controls !== null);
-      const rest = parts.flatMap((x) => x.rest);
-      return group || rest.length ? html`${group}${rest}` : undefined;
-    })(),
-    under: parts.some((x) => x.under) ? html`${parts.map((x) => x.under)}` : null,
     lazy: { r, ctx },
-    // Open, its first patch's line (the row's summary, its other lines hidden: style.css) then that patch's own parts,
-    // each other patch's line then its own; then the fix's: its state, evidence and what the factory did.
     body: () =>
-      html`${ps.map((p, n) => {
-        const b = parts[n].body();
-        const head = n === 0 ? null : html`<div class="name pline"><span class="patchlines">${raw(line(p, n, 1).value.replace(/ id="patch-[^"]*"/, ""))}</span></div>`;
-        return html`<div class="ppart">${head}${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}</div>`;
-      })}<div class="ipart"><div class="lines">${raw(state.value)}${trust ? html`<span class="trust">${trust}</span>` : null}</div>${whyPart(r, item)}${debugCommitsHtml(r, item)}${
-        controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null
-      }<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}</div>`,
-  });
+      html`${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}`,
+  })}`;
+  const ask = (() => {
+    const group = askBlock(r, item, ctx, [], controls !== null);
+    const rest = parts.flatMap((x) => x.rest);
+    return group || rest.length ? html`${group}${rest}` : undefined;
+  })();
+  const fix = html`<div class="fixrow" id="fix-${item.id}" data-item="${item.id}">${rows}</div>`;
+  return ask ? html`<div class="asks">${fix}<div class="ask-you">${ask}</div></div>` : fix;
 }
 
 // Rows of patches in order, a fix's patches next to each other in one.

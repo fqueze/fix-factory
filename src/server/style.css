@@ -486,10 +486,10 @@ form.joined { display: flex; gap: 0; align-items: stretch; }
 form.joined input[type=text], form.joined textarea { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 form.joined .btn { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 /* Only on hover or opened (not after a click): the title takes the room meanwhile. */
-:is(summary, .pline) .onhover { display: none; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 12px; }
+summary .onhover { display: none; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 12px; }
 /* Its buttons overlap the line rather than make it taller. */
-:is(summary, .pline) .onhover .btn { margin-block: -3px; }
-details[open] > summary .onhover, .pline .onhover, summary:hover .onhover, summary:has(details.menu[open]) .onhover { display: inline-flex; }
+summary .onhover .btn { margin-block: -3px; }
+details[open] > summary .onhover, summary:hover .onhover, summary:has(details.menu[open]) .onhover { display: inline-flex; }
 .stat .add { color: var(--good); }
 .stat .del { color: var(--critical); }
 .handoff { font-size: 13px; padding: 0 6px; }
@@ -600,10 +600,19 @@ details.row.b-needs-you, details.row.you { border-left-color: var(--serious); an
 .closed-section details.row { border-left: 0; }
 .compact-rows details.row:not([open]) { border-bottom-color: transparent; }
 .compact-rows details.row:not([open]):hover { border-bottom-color: var(--border); box-shadow: 0 -1px 0 var(--border); }
+/* A work item of several patches likewise, as one row: its lines only while hovered or open. */
+.compact-rows .fixrow:not(:has(> details.row[open])) { border-bottom-color: transparent; }
+.compact-rows .fixrow:not(:has(> details.row[open])):hover { border-bottom-color: var(--border); box-shadow: 0 -1px 0 var(--border); }
+.compact-rows .fixrow > details.row:hover { box-shadow: none; }
+/* Its own line, closed, is empty until hovered: its patches' last line keeps a row's room under it, no more. */
+.compact-rows .fixrow > details.row[data-fix]:not([open]) > summary { padding-top: 0; padding-bottom: 3px; }
 .compact-rows details.row:not([open]) > summary > :is(.state, .trust, .warn) { max-height: 0; overflow: hidden; }
-/* A group of several patches has a line per patch saying who reviewed it: shown only once it's open, hovering it
-   adding no line per patch. */
-.compact-rows details.row:not([open]) > summary .patchline > .pstate { display: none; }
+/* A work item of several patches: a patch's line saying who reviewed it shows as you hover that patch, as a patch's
+   own row's does, and its item's line as you hover any of them. */
+.compact-rows details.row:not([open]) > summary .patchline > .pstate { display: block; max-height: 0; overflow: hidden; }
+.compact-rows.easing details.row:not([open]) > summary .patchline > .pstate { transition: max-height .15s ease; }
+.compact-rows details.row:not([open]):hover > summary .patchline > .pstate,
+.compact-rows .fixrow:hover > details.row[data-fix]:not([open]) > summary > .state { max-height: 20px; }
 /* A reviewer's chip (a landed patch's line) without the margin it has for wrapped lists: its line as tall as one
    without (a group's), so hovering one row or another grows the list the same. */
 .compact-rows details.row > summary > .state .rv { margin-bottom: 0; }
@@ -728,16 +737,22 @@ html:has(details.tp-panel[open], .mp-backdrop) { overflow: hidden; }
 .tp-main > .testplan { margin-top: 4px; }
 .tp-main > form.revise { margin-top: 6px; }
 .tp-foot { padding: 10px 14px; display: flex; justify-content: flex-end; border-top: 1px solid var(--border); }
-/* A fix of several patches, open (request.ts fixRow): its first patch's line, then each patch's parts after its own
-   line, then the fix's own (its state, evidence, what the factory did), each set off by a line. */
-details.row[data-item][open] > summary .patchline:not(:first-child),
-details.row[data-item][open] > summary > :is(.state, .trust),
-details.row[data-item][open] > .under > .lines { display: none; }
-.rowbody > :is(.ppart, .ipart) { display: flex; flex-direction: column; gap: 4px; }
-.rowbody > :is(.ppart + .ppart, .ipart) { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; }
-.rowbody > .ppart > .pline { white-space: normal; overflow: visible; font-weight: 500; }
-.rowbody > .ipart > .lines { display: flex; flex-direction: column; }
-.rowbody > .ipart > .lines .state { white-space: normal; overflow-wrap: anywhere; }
+/* A fix of several patches (request.ts fixRow): a row per patch, then the fix's own line, folded each on its own, so
+   opening one moves nothing above it; one row to the eye. */
+.fixrow { border-bottom: 1px solid var(--border); }
+div.asks > .fixrow { border-bottom: 0; }
+.fixrow > details.row { border-bottom: 0; }
+.fixrow > details.row + details.row > summary { padding-top: 2px; }
+.fixrow > details.row:not(:last-child) > summary { padding-bottom: 2px; }
+/* A patch open, a line between each of its lines: transparent while none is, so opening one moves nothing above it. */
+.fixrow > details.row + details.row { border-top: 1px solid transparent; }
+.fixrow:has(> details.row[open]) > details.row + details.row { border-top-color: var(--border); }
+.fixrow > details.row > summary > .state:empty { display: none; }
+.fixrow > details.row[data-fix][open] > summary { padding-top: 5px; }
+/* A single patch's row: its item's parts after its own, set off by a line across the row, as a fix's own line is. */
+.rowbody > .shared { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border); margin: 8px -12px 0 -38px; padding: 6px 12px 0 38px; }
+.fixrow > details.row:hover { background: none; }
+.fixrow:hover { background: var(--bg); }
 .rowbody > .purpose { margin: 2px 0 6px; }
 /* A changed patch's line opens its interdiff: its ▸ in place of its bullet, in the list's own type. */
 ul.changes li:not(.more):has(> details.fold) { list-style: none; }
