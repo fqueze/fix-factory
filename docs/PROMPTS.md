@@ -137,10 +137,10 @@ Don't ask for this patch to be folded into another commit of the stack: its auth
 
 ## revise-bug-draft
 
-sonnet · 4. Investigate and fix, 7. Meta bug · inputs: `draft`, `comments`
+sonnet · 4. Investigate and fix, 7. Meta bug · inputs: `repo`, `draft`, `comments`
 
 ```
-Revise this bug draft as the user's comments ask. Look up what you need yourself (searchfox-cli for full file paths, Bugzilla's REST API with curl for bugs); never ask the user for something you can find. Always make it follow the bug-filing skill's conventions: code identifiers (functions, classes, prefs, files) in backticks, the test's dashboard (https://tests.firefox.dev/test.html?test=<full path>) linked from the test's name where the description first names it, and only when that dashboard shows the failure on central (no link for a failure only a repeat run or a try push showed), never as a line of its own, a bug type, and a product and component from `./mach file-info bugzilla-component <the files it is about>`, never guessed. Change nothing they didn't ask for, and say in `answer` what you changed, and for what you didn't, why and what you checked. Draft:
+Revise this bug draft as the user's comments ask. Look up what you need yourself (searchfox-cli for full file paths, Bugzilla's REST API with curl for bugs); never ask the user for something you can find. Always make it follow the bug-filing skill's conventions: code identifiers (functions, classes, prefs, files) in backticks, the test's dashboard (https://tests.firefox.dev/test.html?test=<full path>) linked from the test's name where the description first names it, and only when that dashboard shows the failure on central (no link for a failure only a repeat run or a try push showed), never as a line of its own, a bug type, and a product and component from `./mach file-info bugzilla-component <the files it is about>` run in {repo}, never guessed. Change nothing they didn't ask for, and say in `answer` what you changed, and for what you didn't, why and what you checked. Draft:
 {draft}. Comments: {comments}.
 ```
 

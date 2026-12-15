@@ -309,7 +309,7 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
           // Listed with its group's other jobs.
           ...(c.patch !== "meta" && s.patches[c.patch].item ? { item: s.patches[c.patch].item } : {}),
           cwd: requestDir(ctx.config, s.id),
-          agent: { sessionId: sessionIdFor(s.id, `revise-draft:${c.patch}:${c.id}`), resume: false, vars: { draft: JSON.stringify(draft, null, 2), comments: c.text } },
+          agent: { sessionId: sessionIdFor(s.id, `revise-draft:${c.patch}:${c.id}`), resume: false, vars: { draft: JSON.stringify(draft, null, 2), comments: c.text, repo: ctx.config.firefoxRepo } },
         },
       });
       done(true);
