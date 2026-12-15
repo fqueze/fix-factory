@@ -2178,8 +2178,9 @@ describe("a push after an earlier one of the stack", () => {
     r.pushes.asked = { id: "asked", purpose: "what its author asked for", command: [] };
     r.needsUser.push({ key: "approve-push:asked", action: "Approve", detail: "", item, push: "asked", since: r.createdAt });
     // The stack's own changes since that same push come first: not this push's.
-    r.pushChanges = { root: { since: "prev", changes: [{ patch: "p-glean", status: "changed", old: "c", new: "e" }], removed: [] }, [`asked:${item}`]: { since: "prev", changes: [{ patch: "p-panel", status: "changed", old: "a", new: "b", interdiffFile: "x.diff" }], removed: [] } };
-    const row = rowOf(renderRequest(r, { ...ctx, readData: (f) => (f === "x.diff" ? "-old\n+new\n" : undefined) }, true).value, "push-asked");
+    r.pushChanges = { root: { since: "prev", changes: [{ patch: "p-glean", status: "changed", old: "c", new: "e" }], removed: [] }, [`asked:${item}`]: { since: "prev", changes: [{ patch: "p-panel", status: "changed", old: "a", new: "b", interdiffFile: "x.diff" }, { patch: "p-nimbus", status: "new", new: "n" }], removed: [] } };
+    const row = rowOf(renderRequest(r, { ...ctx, readData: (f) => (f === "x.diff" ? "-old\n+new\n" : undefined), commitDiff: (sha) => (sha === "n" ? "+a\n+b\n" : undefined) }, true).value, "push-asked");
+    assert.match(row, /<summary><b>new<\/b> <span class="diffcount" title="Its diff"><span class="a">\+2<\/span> <span class="r">−0<\/span><\/span>: <a href="#patch-p-nimbus">[^]*<span class="a">\+a<\/span>/, "a new one's whole diff, first");
     assert.match(row, /Changed since push .*20 failed/);
     assert.match(row, /<summary><b>changed<\/b> <span class="diffcount" title="Its interdiff"><span class="a">\+1<\/span> <span class="r">−1<\/span><\/span>: <a href="#patch-p-panel">/, "its interdiff opens from it, with its line counts");
     assert.doesNotMatch(row, /patch-p-glean/);

@@ -1732,15 +1732,17 @@ function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | 
     ? html`<h4 class="part">Changed since ${pushName(r, since)}${prev?.rev ? html` (<a href="${pushUrl(prev)}" target="_blank" rel="noopener">${(prev.summary ?? prev.result ?? "").split(":")[0]}</a>)` : null}</h4>${
         changed.length === 0 && changes.removed.length === 0
           ? html`<div class="sub">Nothing: the same patches.</div>`
-          : html`<ul class="changes">${firstTwo(`since-changed-${p.id}`, changed.map((c) => {
-              const text = c.interdiffFile ? ctx.readData?.(c.interdiffFile) : undefined;
+          // New first, then changed, then gone: one list, one "more".
+          : html`<ul class="changes">${firstOf(5, [...changed.filter((c) => c.status === "new"), ...changed.filter((c) => c.status !== "new")].map((c) => {
+              // A changed patch's interdiff, a new one's diff.
+              const text = c.status === "new" ? (c.new ? ctx.commitDiff?.(c.new) : undefined) : c.interdiffFile ? ctx.readData?.(c.interdiffFile) : undefined;
               const said = authorSaid(r, c.patch);
               const head = html`<a href="#patch-${c.patch}">${title(c.patch)}</a>${said ? html`<div class="sub clamp1" title="${said}">${said}</div>` : null}`;
               if (text === undefined) return html`<li><b>${c.status === "new" ? "new" : "changed"}</b>: ${head}</li>`;
-              // Its interdiff opens from its "changed", which says how much changed.
+              // Its interdiff (its diff, for a new one) opens from its "changed", which says how much changed.
               const { added, removed } = lineCounts(text.split("\n"));
-              return html`<li><details class="fold" data-fold="since-${p.id}-${c.patch}"><summary><b>changed</b> <span class="diffcount" title="Its interdiff"><span class="a">+${added}</span> <span class="r">−${removed}</span></span>: ${head}</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details></li>`;
-            }))}${firstTwo(`since-gone-${p.id}`, changes.removed.map((x) => html`<li><b>gone</b>: ${x.title}</li>`))}</ul>`
+              return html`<li><details class="fold" data-fold="since-${p.id}-${c.patch}"><summary><b>${c.status === "new" ? "new" : "changed"}</b> <span class="diffcount" title="${c.status === "new" ? "Its diff" : "Its interdiff"}"><span class="a">+${added}</span> <span class="r">−${removed}</span></span>: ${head}</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details></li>`;
+            }).concat(changes.removed.map((x) => html`<li><b>gone</b>: ${x.title}</li>`)), `since-changed-${p.id}`)}</ul>`
       }`
     : null;
   return html`${regressions}${list}`;

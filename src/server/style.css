@@ -739,3 +739,7 @@ details.row[data-item][open] > .under > .lines { display: none; }
 .rowbody > .ipart > .lines { display: flex; flex-direction: column; }
 .rowbody > .ipart > .lines .state { white-space: normal; overflow-wrap: anywhere; }
 .rowbody > .purpose { margin: 2px 0 6px; }
+/* A changed patch's line opens its interdiff: its ▸ in place of its bullet, in the list's own type. */
+ul.changes li:not(.more):has(> details.fold) { list-style: none; }
+ul.changes li:not(.more) > details.fold > summary { font-size: inherit; color: inherit; padding: 0; }
+ul.changes li:not(.more) > details.fold > summary::before { display: inline-block; width: 1em; margin-left: -1em; }

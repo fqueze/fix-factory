@@ -175,6 +175,11 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return diffStats.get(p.sha);
   }
 
+  function commitDiff(sha: string): string | undefined {
+    const out = spawnSync("git", ["show", "--format=", sha], { cwd: opts.config.firefoxRepo, encoding: "utf8", maxBuffer: 64 << 20 });
+    return out.status === 0 ? out.stdout : undefined;
+  }
+
   // A commit's subject (a DEBUG commit's, which the state has only by its sha): worktrees share the repository's objects.
   const titles = new Map<string, string | undefined>();
   function commitTitle(sha: string): string | undefined {
@@ -399,6 +404,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       activity: (request, job) => renderActivity(request, job, activity(request, job, req), ctx(req)),
       sessionCost,
       diffStat,
+      commitDiff,
       fingerprint,
       landoUrl,
       readData,
