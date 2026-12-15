@@ -184,6 +184,15 @@
     var panel = (t.classList.contains("tp-backdrop") || t.closest(".tp-close")) && t.closest("details.tp-panel");
     if (panel) panel.open = false;
   });
+  // Once its test plans you sent are set, with none left to send, it closes, as a moz-phab run's panel does once done.
+  function closeSentTestPlans(root) {
+    root.querySelectorAll("details.tp-panel[open]").forEach(function (d) {
+      var key = "tp-sent " + keyOf(d);
+      if (!sessionStorage.getItem(key) || !d.querySelector(".tp-list") || d.querySelector(".tp-setting, .tp-check input:not(:disabled)")) return;
+      sessionStorage.removeItem(key);
+      d.open = false;
+    });
+  }
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || mozPhab) return;
     document.querySelectorAll("details.tp-panel[open]").forEach(function (d) {
@@ -338,6 +347,7 @@
         typing();
         mainShown = s;
         reopenFolds(main);
+        closeSentTestPlans(main);
       },
       function () {
         if (s === mainLatest) retryMain = true;
@@ -423,6 +433,7 @@
         typing();
         reopenFolds(fresh);
         restoreScroll(fresh);
+        closeSentTestPlans(fresh);
         // One that came open without its conversation on the page yet.
         fresh.querySelectorAll("details[data-watch][open]").forEach(function (d) {
           if (!d.querySelector(".activity").dataset.text) loadActivity(d);
@@ -648,6 +659,7 @@
     var button = event.submitter || form.querySelector("button");
     if (button && button.dataset.copy) button = null;
     if (button) button.disabled = true;
+    if (form.classList.contains("tp-foot")) sessionStorage.setItem("tp-sent " + keyOf(form.closest("details.tp-panel")), "1");
     // Sent until it gets through (send.js): the button stays disabled meanwhile.
     ffSend(new URLSearchParams(new FormData(form)))
       .then(function () {

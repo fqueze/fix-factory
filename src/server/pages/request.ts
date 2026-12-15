@@ -1080,7 +1080,7 @@ function testPlansPanel(r: RequestState, s: StackView, ctx: RenderContext): Html
       const box = html`<input type="checkbox" name="command" form="${form}" value="${JSON.stringify({ cmd: "set-test-plan", request: r.id, patch: p.id, text })}"${why ? html` disabled title="${why}"` : html` title="Accepted: Send sets it on D${p.revision}"`}>`;
       const status = why ? html`<span class="sub">${why}</span>` : html`<span class="tp-todo">${sent ? `To update on D${p.revision}, set ${formatDate(sent.t)}` : `To set on D${p.revision}`}</span>`;
       const link = p.revision ? html`<a class="phab" href="${phabUrl(p.revision)}" title="D${p.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null;
-      return html`<div class="tp-entry${why ? " tp-done" : null}"><label class="tp-check">${box}</label><div class="tp-main"><div class="tp-title">${link}<b>${p.title}</b> ${status}</div>${
+      return html`<div class="tp-entry${why ? " tp-done" : null}${settingTestPlan(r, p) ? " tp-setting" : null}"><label class="tp-check">${box}</label><div class="tp-main"><div class="tp-title">${link}<b>${p.title}</b> ${status}</div>${
         text === undefined ? null : html`<div class="testplan">${testPlanBody(r, p, text)}</div>`
       }${job ? html`<div class="jobs">${jobLine(r, job, ctx)}</div>` : p.testPlan !== undefined ? reviseTestPlanBox(r, p, back, undefined, true) : null}</div></div>`;
     });

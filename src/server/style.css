@@ -729,6 +729,8 @@ html:has(details.tp-panel[open], .mp-backdrop) { overflow: hidden; }
 .tp-check { flex: none; padding-top: 2px; }
 .tp-main { flex: 1; min-width: 0; }
 .tp-title { display: flex; gap: 6px; align-items: baseline; }
+/* On its title's first line, as in a row's: a flex item's baseline is its icon's bottom. */
+.tp-title > .phab { position: relative; top: 3px; }
 .tp-title > .sub, .tp-title > .tp-todo { margin-left: auto; white-space: nowrap; }
 .tp-todo { color: var(--accent); font-weight: 600; }
 /* One line each, opening on the plan as the pointer comes over it (or while you type in it). */
