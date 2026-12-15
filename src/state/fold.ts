@@ -361,6 +361,7 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
             title: e.title,
             bug: e.bug,
             ...(e.bugFromYou ? { bugFromYou: true } : {}),
+            ...(e.bugFromYou && e.bugsReplaced?.length ? { bugsReplaced: e.bugsReplaced } : {}),
             bugDraft: e.bugDraft,
             revision: e.revision,
             effort: e.effort,

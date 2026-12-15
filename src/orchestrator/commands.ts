@@ -267,7 +267,8 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
         // The bug filed from a draft is that of every patch the draft is for.
         for (const patch of sameBugDraft(s, c.patch)) {
           const { deps: _d, review: _r, replyDrafts: _rd, id, ...p } = patch;
-          ev({ type: "patch", patch: id, ...p, bug: c.bug, bugFromYou: true });
+          const replaced = [...new Set([...(p.bugFromYou ? (p.bugsReplaced ?? []) : []), ...(p.bug !== null && p.bug !== c.bug ? [p.bug] : [])])];
+          ev({ type: "patch", patch: id, ...p, bug: c.bug, bugFromYou: true, ...(replaced.length ? { bugsReplaced: replaced } : {}) });
           for (const n of s.needsUser.filter((x) => x.key.startsWith("file-bug:") && x.patch === id)) ev({ type: "user-done", key: n.key });
         }
       }

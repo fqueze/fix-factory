@@ -189,6 +189,9 @@ export function handleFinished(input: HandlerInput): HandlerResult {
         const existing = s.patches[id];
         // A commit it had before, rebased since (into the stack): a run that left it as it was doesn't move it back.
         const moved = existing && existing.sha !== c.sha && (s.patchShas[id] ?? []).includes(c.sha);
+        // The bug you gave stands against its author's commit still saying Bug XXXXXXX or the bug it had before yours
+        // (amended from its own older commit); another number is its author's answer (you asked it to move the patch).
+        const yours = existing?.bugFromYou && existing.bug !== null && (c.bug === null || c.bug === existing.bug || (existing.bugsReplaced ?? []).includes(c.bug)) ? existing : undefined;
         ev("patch", {
           patch: id,
           item: purpose.item,
@@ -196,12 +199,11 @@ export function handleFinished(input: HandlerInput): HandlerResult {
           worktree: moved ? existing.worktree : job.cwd,
           // Its title too: the bug you gave it, not its author's number (put back by the next bug rewrite, the commit
           // message changing back and forth with each of its author's runs).
-          title: existing?.bugFromYou && existing.bug !== null ? c.title.replace(/^Bug (X+|\d+)\b/i, `Bug ${existing.bug}`) : c.title,
+          title: yours ? c.title.replace(/^Bug (X+|\d+)\b/i, `Bug ${yours.bug}`) : c.title,
           // Only the bug you gave outlives a commit that says Bug XXXXXXX: an earlier commit's own number (the same
           // patch id reused for another commit) doesn't.
-          // The bug you gave it stands, whatever bug its author's commit says.
-          bug: existing?.bugFromYou ? existing.bug : c.bug,
-          ...(existing?.bugFromYou ? { bugFromYou: true } : {}),
+          bug: yours ? yours.bug : c.bug,
+          ...(yours ? { bugFromYou: true, ...(yours.bugsReplaced?.length ? { bugsReplaced: yours.bugsReplaced } : {}) } : {}),
           ...(c.bug === null && draftOf(c, i) ? { bugDraft: draftOf(c, i) } : existing?.bugDraft ? { bugDraft: existing.bugDraft } : {}),
           ...(c.revision ?? existing?.revision ? { revision: c.revision ?? existing?.revision } : {}),
           ...(existing?.effort ? { effort: existing.effort } : {}),

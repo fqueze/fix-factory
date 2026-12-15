@@ -1186,6 +1186,30 @@ describe("4. investigate and fix", () => {
     assert.deepEqual([after["p-test-a"].bug, after["p-test-a-2"].bug, after["p-test-a-3"].bug], [777, 777, null]);
   });
 
+  it("keeps the bug you gave against its author's commit still saying the bug it had, not one it moved the patch to", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom")]);
+    investigating(sc, "i-test-a");
+    const round = (author: string, commit: string, title: string, bug: number) => {
+      const job = sc.complete(author, { report: fixed([commit]) });
+      sc.settle();
+      sc.complete(`import:${job}`, { output: imported(commit, title, ["a/test_a.js"], bug) });
+      sc.settle();
+      return sc.state().patches["p-test-a"];
+    };
+    round("author:i-test-a:initial", sha("1"), "Bug 11 - Fix, r=a.", 11);
+    for (const e of commandEffects({ v: 1, id: "c-bug", t: "2026-10-15T09:00:00.000Z", request: ID, cmd: "set-bug", patch: "p-test-a", bug: 22 } as Command, { config, state: sc.state(), view: sc.view(), exists: () => false, fingerprint: () => undefined, report: () => undefined, plan: () => undefined })) {
+      if (e.type === "event") sc.add(e.event);
+    }
+    const answer = (text: string) => {
+      command(sc, { cmd: "comment-fix", patch: "p-test-a", text });
+      return sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("author:i-test-a:comment:"))!.purpose.key;
+    };
+    const stale = round(answer("reword it"), sha("2"), "Bug 11 - Fix it, r=a.", 11);
+    assert.deepEqual([stale.bug, stale.title], [22, "Bug 22 - Fix it, r=a."], "the bug it had before yours");
+    const moved = round(answer("move it to bug 33"), sha("3"), "Bug 33 - Fix it, r=a.", 33);
+    assert.deepEqual([moved.bug, moved.title, moved.bugFromYou], [33, "Bug 33 - Fix it, r=a.", undefined], "its author moved it");
+  });
+
   it("makes patches only of the commits its author reported, not of another item's commit between them", () => {
     const sc = workList([group("ka", "a/test_a.js", "boom")]);
     investigating(sc, "i-test-a");
@@ -6141,8 +6165,7 @@ describe("9. a try push of a submitted stack", () => {
     reviewed(sc, "i-test-c", sha("3"), "a/test_c.js", { title: "Bug 33 - Fix test_c, r=smaug.", bug: 33 });
     sc.complete(sc.view().jobs.find((j) => j.purpose.key.startsWith("append:root:"))!.purpose.key, { output: { mapping: { [sha("3")]: sha("9") } } });
     sc.settle();
-    const { deps: _d, review: _r, replyDrafts: _rd, id, ...fields } = sc.state().patches["p-test-c"];
-    sc.add({ type: "patch", request: ID, patch: id, ...fields, title: "Bug 77 - Fix test_c, r=smaug.", bug: 77, bugFromYou: true });
+    command(sc, { cmd: "set-bug", patch: "p-test-c", bug: 77 });
     command(sc, { cmd: "comment-fix", patch: "p-test-c", text: "reword it" });
     const answer = sc.view().jobs.find((j) => j.purpose.key.startsWith("author:i-test-c:comment:"))!.purpose.key;
     const job = sc.complete(answer, { report: fixed([sha("a")]) });
