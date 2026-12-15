@@ -6132,6 +6132,19 @@ describe("9. a try push of a submitted stack", () => {
     assert.match(String(sc.state().pushes[first].declined), /carries what it asked/);
   });
 
+  it("a fix whose verification push you decline may land without it", () => {
+    const { sc, planKey } = verifying();
+    sc.complete(planKey, { report: { pushes: [{ purpose: "the failing jobs", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const dry = sc.settle().find((k) => k.startsWith("dry-run:"))!;
+    const push = sc.purpose(dry).push!;
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [sc.state().patches["p-test-a"].sha], warnings: [] } });
+    sc.settle();
+    assert.equal(sc.state().tryNeeded["p-test-a"].verified, undefined);
+    sc.add({ type: "try-declined", request: ID, push, text: "that change is being undone" });
+    sc.settle();
+    assert.equal(sc.state().tryNeeded["p-test-a"].verified, true);
+  });
+
   it("a fix no push can verify (nothing in the stack fixes what the push found) comes to you; dismissed, it may land", () => {
     const { sc, planKey } = verifying();
     sc.complete(planKey, { report: { pushes: [], regressions: [{ failure: "test_a.js timed out", causedBy: "p-test-a", status: "not fixed", how: "Nothing since fixes the timeout." }], feedback: [] } });
