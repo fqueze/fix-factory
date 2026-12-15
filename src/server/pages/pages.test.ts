@@ -609,19 +609,26 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.doesNotMatch(summary, /same bug/);
   });
 
-  it("opens a fix of two patches on a part each, a patch's alone or the fix's own, shown as you left it", () => {
+  it("opens a fix of two patches with each patch's parts after its line, then the fix's own", () => {
     const T = "r-20261013-tab-failures";
     const r = structuredClone(get(T));
     r.patches["p-close2"] = { ...r.patches["p-close"], id: "p-close2", sha: "e".repeat(40), title: "Bug 2 - Second part, r=dao.", testPlan: undefined, review: undefined };
     const st = Object.values(r.stacks).find((x) => x.order.includes("p-close"));
     if (st) st.order.splice(st.order.indexOf("p-close") + 1, 0, "p-close2");
-    const fix = rowOf(renderRequest(r, { ...ctx, openFolds: new Map([[T, new Set(["fix-i-close", "fix-i-close/p-close2"])]]) }, true).value, "fix-i-close");
-    const parts = [...fix.matchAll(/<div class="fpart (\w+)( shown)?" data-fold="fix-i-close\/([\w-]+)">/g)].map((m) => [m[1], m[3], !!m[2]]);
-    assert.deepEqual(parts, [["ppart", "p-close", false], ["ppart", "p-close2", true], ["ipart", "item", false]]);
-    const part = (key: string) => fix.slice(fix.indexOf(`data-fold="fix-i-close/${key}"`)).split('<div class="fpart ')[0];
-    assert.match(part("p-close2"), /Second part[^]*No test plan, review or comment on this patch yet/);
-    assert.match(part("item"), /What the factory did/);
-    assert.doesNotMatch(part("p-close"), /What the factory did/);
+    const fix = rowOf(renderRequest(r, { ...ctx, openFolds: new Map([[T, new Set(["fix-i-close"])]]) }, true).value, "fix-i-close");
+    const body = fix.slice(fix.indexOf('<div class="rowbody">'));
+    const parts = body.split(/<div class="(?:ppart|ipart)">/).slice(1);
+    assert.equal(parts.length, 3, "a part per patch, then the fix's");
+    assert.doesNotMatch(parts[0], /class="patchline"/, "the first patch's line is the row's");
+    assert.match(parts[1], /^<div class="name pline"><span class="patchlines"><span class="patchline" data-patch="p-close2">[^]*Second part[^]*No test plan, review or comment on this patch yet/);
+    assert.match(parts[2], /^<div class="lines"><span class="state">[^]*fixes <b>[^]*What the factory did/);
+    assert.equal(fix.split('id="patch-p-close2"').length - 1, 1, "its anchor once");
+  });
+
+  it("renders a long diff you showed whole shown", () => {
+    const long = `diff --git a/x.js b/x.js\n${"+added\n".repeat(40)}`;
+    const h = renderRequest(get("r-20261005-newtab"), { ...ctx, interdiff: () => long, openFolds: new Map([["r-20261005-newtab", new Set(["patch-p-sponsored", "interdiff-p-sponsored"])]]) }, true).value;
+    assert.match(h, /<div class="clip shown" data-fold="interdiff-p-sponsored">/);
   });
 
   it("asks you when its author disagrees with your message, with Tell it again, Go ahead and Close", () => {

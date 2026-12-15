@@ -485,10 +485,10 @@ form.joined { display: flex; gap: 0; align-items: stretch; }
 form.joined input[type=text], form.joined textarea { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 form.joined .btn { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 /* Only on hover or opened (not after a click): the title takes the room meanwhile. */
-summary .onhover { display: none; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 12px; }
+:is(summary, .pline) .onhover { display: none; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 12px; }
 /* Its buttons overlap the line rather than make it taller. */
-summary .onhover .btn { margin-block: -3px; }
-details[open] > summary .onhover, summary:hover .onhover, summary:has(details.menu[open]) .onhover { display: inline-flex; }
+:is(summary, .pline) .onhover .btn { margin-block: -3px; }
+details[open] > summary .onhover, .pline .onhover, summary:hover .onhover, summary:has(details.menu[open]) .onhover { display: inline-flex; }
 .stat .add { color: var(--good); }
 .stat .del { color: var(--critical); }
 .handoff { font-size: 13px; padding: 0 6px; }
@@ -727,7 +727,13 @@ html:has(details.tp-panel[open], .mp-backdrop) { overflow: hidden; }
 .tp-main > .testplan { margin-top: 4px; }
 .tp-main > form.revise { margin-top: 6px; }
 .tp-foot { padding: 10px 14px; display: flex; justify-content: flex-end; border-top: 1px solid var(--border); }
-/* A fix of several patches shows one part: a patch's, picked by a click on its line, or the fix's own. */
-.fpart:not(.shown) { display: none; }
-.rowbody:not(:has(.fpart.shown)) .ipart { display: block; }
-details.row[open] .patchline.sel .pname { color: var(--accent); }
+/* A fix of several patches, open (request.ts fixRow): its first patch's line, then each patch's parts after its own
+   line, then the fix's own (its state, evidence, what the factory did), each set off by a line. */
+details.row[data-item][open] > summary .patchline:not(:first-child),
+details.row[data-item][open] > summary > :is(.state, .trust),
+details.row[data-item][open] > .under > .lines { display: none; }
+.rowbody > :is(.ppart, .ipart) { display: flex; flex-direction: column; gap: 4px; }
+.rowbody > :is(.ppart + .ppart, .ipart) { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; }
+.rowbody > .ppart > .pline { white-space: normal; overflow: visible; font-weight: 500; }
+.rowbody > .ipart > .lines { display: flex; flex-direction: column; }
+.rowbody > .ipart > .lines .state { white-space: normal; overflow-wrap: anywhere; }

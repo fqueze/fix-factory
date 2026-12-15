@@ -189,7 +189,12 @@ function liveStacks(r: RequestState): StackView[] {
 function reopen(body: Html, folds: Set<string> | undefined): Html {
   if (!folds?.size) return body;
   const escaped = new Set([...folds].map(escapeHtml));
-  return raw(body.value.replace(/<details\b[^>]*\bdata-fold="([^"]*)"[^>]*>/g, (tag, fold: string) => (escaped.has(fold) && !/\sopen[\s>]/.test(tag) ? `${tag.slice(0, -1)} open>` : tag)));
+  return raw(
+    body.value
+      .replace(/<details\b[^>]*\bdata-fold="([^"]*)"[^>]*>/g, (tag, fold: string) => (escaped.has(fold) && !/\sopen[\s>]/.test(tag) ? `${tag.slice(0, -1)} open>` : tag))
+      // A long diff you showed whole (diff).
+      .replace(/<div class="clip" data-fold="([^"]*)">/g, (tag, fold: string) => (escaped.has(fold) ? `<div class="clip shown" data-fold="${fold}">` : tag)),
+  );
 }
 
 export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
@@ -933,14 +938,21 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     for (let k = n + 1; k < ps.length && parts[k].bugKey === parts[n].bugKey; k++) rows += gridRows(k);
     return rows;
   };
-  const names = html`${ps.map(
-    (p, n) =>
-      html`<span class="patchline" id="patch-${p.id}" data-patch="${p.id}"><span class="pphab">${parts[n].phab}</span>${
-        n > 0 && parts[n - 1].bugKey === parts[n].bugKey ? null : html`<span class="pbug" style="--span: ${span(n)}">${parts[n].bug}</span>`
-      }<span class="pname" title="${p.title}">${parts[n].title}</span><span class="end">${parts[n].end}</span>${
-        parts[n].status.length ? html`<span class="pstate">${join(parts[n].status, " · ")}</span>` : null
-      }${parts[n].flag ? html`<span class="rowflag">${parts[n].flag}</span>` : null}</span>`,
-  )}`;
+  const line = (p: PatchView, n: number, span: number) =>
+    html`<span class="patchline" id="patch-${p.id}" data-patch="${p.id}"><span class="pphab">${parts[n].phab}</span>${
+      span ? html`<span class="pbug" style="--span: ${span}">${parts[n].bug}</span>` : null
+    }<span class="pname" title="${p.title}">${parts[n].title}</span><span class="end">${parts[n].end}</span>${
+      parts[n].status.length ? html`<span class="pstate">${join(parts[n].status, " · ")}</span>` : null
+    }${parts[n].flag ? html`<span class="rowflag">${parts[n].flag}</span>` : null}</span>`;
+  const names = html`${ps.map((p, n) => line(p, n, n > 0 && parts[n - 1].bugKey === parts[n].bugKey ? 0 : span(n)))}`;
+  const stateLine = html`${[
+    item.state === "in stack" || item.state === "landed" || item.state === "waiting for review" ? null : html`${stateText(r, item, ctx)}`,
+    html`fixes <b>${groupLinks(r, item)}</b>${covered.length ? html` and <b>${join(covered.map((i) => groupLinks(r, i)), ", ")}</b>` : null}`,
+  ]
+    .filter((x) => x !== null)
+    .map((x, i) => (i ? html` · ${x}` : x))}`;
+  const state = html`<span class="state">${stateLine}</span>`;
+  const trust = trustLine(r, item, ctx);
   const controls = parts.some((x) => x.bugBoxShown) && r.needsUser.some((n) => ps.some((p) => n.patch === p.id) && actionKind(n, r) === "file-bug") && !otherFlag(r, item) ? null : sentence.controls;
   return row({
     you: parts.some((x) => x.yours.some((n) => !selfReview(n, r))) || r.needsUser.some((n) => flagItemOf(r, n) === item.id && !selfReview(n, r)),
@@ -952,13 +964,8 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     name: html`<span class="patchlines">${names}</span>`,
     title: ps.map((p) => p.title).join("\n"),
     end: costLabel(r, item, ctx),
-    state: html`${[
-      item.state === "in stack" || item.state === "landed" || item.state === "waiting for review" ? null : html`${stateText(r, item, ctx)}`,
-      html`fixes <b>${groupLinks(r, item)}</b>${covered.length ? html` and <b>${join(covered.map((i) => groupLinks(r, i)), ", ")}</b>` : null}`,
-    ]
-      .filter((x) => x !== null)
-      .map((x, i) => (i ? html` · ${x}` : x))}`,
-    trust: trustLine(r, item, ctx),
+    state: stateLine,
+    trust,
     ask: (() => {
       const group = askBlock(r, item, ctx, [], controls !== null);
       const rest = parts.flatMap((x) => x.rest);
@@ -966,18 +973,16 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     })(),
     under: parts.some((x) => x.under) ? html`${parts.map((x) => x.under)}` : null,
     lazy: { r, ctx },
-    // A part per patch, shown alone by a click on its line, and the fix's own (a click elsewhere on the row): see
-    // showPart in client.js.
-    body: () => {
-      const part = (key: string, cls: string, content: Html) => {
-        const fold = `fix-${item.id}/${key}`;
-        return html`<div class="fpart ${cls}${ctx.openFolds?.get(r.id)?.has(fold) ? " shown" : null}" data-fold="${fold}">${content}</div>`;
-      };
-      return html`${ps.map((p, n) => {
+    // Open, its first patch's line (the row's summary, its other lines hidden: style.css) then that patch's own parts,
+    // each other patch's line then its own; then the fix's: its state, evidence and what the factory did.
+    body: () =>
+      html`${ps.map((p, n) => {
         const b = parts[n].body();
-        return part(p.id, "ppart", html`<h4 class="part">${patchTitle(p)}</h4>${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}`);
-      })}${part("item", "ipart", html`${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}`)}`;
-    },
+        const head = n === 0 ? null : html`<div class="name pline"><span class="patchlines">${raw(line(p, n, 1).value.replace(/ id="patch-[^"]*"/, ""))}</span></div>`;
+        return html`<div class="ppart">${head}${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}</div>`;
+      })}<div class="ipart"><div class="lines">${raw(state.value)}${trust ? html`<span class="trust">${trust}</span>` : null}</div>${whyPart(r, item)}${debugCommitsHtml(r, item)}${
+        controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null
+      }<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}</div>`,
   });
 }
 
