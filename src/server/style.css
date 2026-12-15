@@ -464,7 +464,7 @@ ul.analysis li { margin: 2px 0; }
 /* Between a request's try pushes, its stacks and the rest. */
 hr.part { border: 0; border-top: 3px solid var(--border); margin: 10px -12px 0; }
 /* Right after rows, the line takes the place of the last row's border. */
-.rows + hr.part, details.fold + hr.part, .landed-section + hr.part, .closed-section + hr.part, .findings-section + hr.part { margin-top: -1px; }
+.rows + hr.part, details.fold + hr.part, .sec + hr.part { margin-top: -1px; }
 /* Rows right under the line touch it. */
 hr.part + .rows { margin-top: 0; }
 
