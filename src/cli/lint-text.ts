@@ -2,7 +2,8 @@
 //
 //   node src/cli/lint-text.ts --kind commit|bug|reply <file or ->
 //     → {ok, violations: [{rule, line?, text}]}
-//     commit: the full commit message, its r= names checked against Phabricator. bug: a BugDraft as JSON.
+//     commit: the full commit message, its r= names checked against Phabricator. bug: a BugDraft as JSON, its
+//     product and component checked against Bugzilla.
 //     reply: a review reply.
 //     line is 1-based within the commit message, the bug description or the reply. Exit code 0 even when
 //     ok is false.
@@ -14,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { BugDraft } from "../types.ts";
+import { getJson } from "./bugzilla.ts";
 import { unknownReviewers } from "./phab.ts";
 
 export interface Violation {
@@ -236,6 +238,28 @@ export async function unknownReviewerViolations(message: string, unknown: (names
   return bad.map((n) => ({ rule: "unknownReviewer", line: 1, text: `Phabricator has no user or group ${n}: follow the find-reviewer skill (\`./mach file-info reviewers <your files>\`)` }));
 }
 
+// A product or component Bugzilla doesn't have (or no longer open for bugs): a made-up one. Bugzilla unreachable doesn't
+// fail the lint.
+export async function unknownComponentViolations(draft: Partial<BugDraft>, components: (product: string) => Promise<string[] | undefined>): Promise<Violation[]> {
+  if (!draft.product?.trim() || !draft.component?.trim()) return [];
+  let known: string[] | undefined;
+  try {
+    known = await components(draft.product);
+  } catch {
+    return [];
+  }
+  if (known?.includes(draft.component)) return [];
+  const what = known ? `no open component "${draft.component}" in product "${draft.product}"` : `no product "${draft.product}"`;
+  return [{ rule: "unknownComponent", text: `Bugzilla has ${what}: take the product and component of the code the bug is about from \`./mach file-info bugzilla-component <its files>\`` }];
+}
+
+// A product's open components; undefined when Bugzilla has no such product.
+export async function bugzillaComponents(product: string): Promise<string[] | undefined> {
+  const r = await getJson(`product?names=${encodeURIComponent(product)}&include_fields=name,components.name,components.is_active`);
+  const p = (r.products as { name: string; components: { name: string; is_active: boolean }[] }[]).find((x) => x.name === product);
+  return p?.components.filter((c) => c.is_active).map((c) => c.name);
+}
+
 // No subcommand here, so this doesn't go through runCli; same output and exit code conventions.
 async function main() {
   let kind: string | undefined;
@@ -253,10 +277,9 @@ async function main() {
   try {
     const text = readFileSync(file === "-" ? 0 : file!, "utf8");
     const result = lint(kind!, text);
-    if (kind === "commit") {
-      result.violations.push(...(await unknownReviewerViolations(text, unknownReviewers)));
-      result.ok = result.violations.length === 0;
-    }
+    if (kind === "commit") result.violations.push(...(await unknownReviewerViolations(text, unknownReviewers)));
+    if (kind === "bug") result.violations.push(...(await unknownComponentViolations(JSON.parse(text) as Partial<BugDraft>, bugzillaComponents)));
+    result.ok = result.violations.length === 0;
     process.stdout.write(JSON.stringify(result) + "\n");
   } catch (e) {
     process.stdout.write(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }) + "\n");

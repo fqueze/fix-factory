@@ -25,6 +25,7 @@ import {
   reviewerGroupHash,
   reviewerNotRequest,
   summaryLength,
+  unknownComponentViolations,
 } from "./lint-text.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../test/fixtures/lint-text/${name}`, import.meta.url), "utf8");
@@ -183,4 +184,14 @@ test("bug descriptions: product names and abbreviations aren't code", () => {
   const prose = "Fails on macOS and iOS, e.g. with WebRender, JavaScript or WebGPU (E.g. I.e. U.S. on GitHub), with Python3.11.";
   assert.deepEqual(codeInBackticks(prose), []);
   assert.deepEqual(codeInBackticks("On macOS, BrowserTestUtils.waitForEvent and gBrowser time out.").map((v) => v.text), ["put code identifiers in backticks: BrowserTestUtils.waitForEvent, gBrowser"]);
+});
+
+test("unknownComponentViolations", async (t) => {
+  const components = async (product: string) => (product === "Core" ? ["Networking: HTTP"] : undefined);
+  await t.test("passes a component Bugzilla has, flags a made-up one or product, and skips when Bugzilla is unreachable", async () => {
+    assert.deepEqual(await unknownComponentViolations({ product: "Core", component: "Networking: HTTP" }, components), []);
+    assert.match((await unknownComponentViolations({ product: "Core", component: "Networking: Made Up" }, components))[0].text, /no open component "Networking: Made Up" in product "Core".*mach file-info bugzilla-component/);
+    assert.match((await unknownComponentViolations({ product: "Firefox", component: "AI Window" }, components))[0].text, /no product "Firefox"/);
+    assert.deepEqual(await unknownComponentViolations({ product: "Core", component: "X" }, () => Promise.reject(new Error("offline"))), []);
+  });
 });
