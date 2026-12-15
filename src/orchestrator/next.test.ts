@@ -6538,6 +6538,25 @@ describe("9. a try push of a submitted stack", () => {
     assert.equal(moved(false).length, 1, "its diff changed: compared again");
   });
 
+  it("a rewrite that leaves a patch's diff as it was, its earlier comparison having found a change, compares it again before asking you", () => {
+    const sc = inReview();
+    const p = sc.state().patches["p-test-a"];
+    sc.complete("poll:0", { output: polled("needs-review", [], "pending").map((x) => ({ ...x, diff: { id: 9, commit: p.pastShas![0], created: "2026-01-01T00:00:00.000Z" } })) });
+    const inter = sc.settle().find((k) => k.startsWith("interdiff:p-test-a:phab-"))!;
+    // Phabricator's version rebased on the parent it had then: a patch under it since landed.
+    sc.complete(inter, { output: { diff: "-a\n+b\n", method: "old-rebased" } });
+    for (const n of sc.state().needsUser.filter((x) => x.key.startsWith("resubmit:"))) sc.add({ type: "user-done", request: ID, key: n.key, byFactory: true });
+    const cur = sc.state().patches["p-test-a"];
+    const { id, deps: _d, review: _r, replyDrafts: _rd, diffSha: _ds, ...rest } = cur;
+    sc.add({ type: "patch", request: ID, patch: id, ...rest, sha: sha("9"), diffSha: cur.sha });
+    const again = sc.settle().filter((k) => k.startsWith("interdiff:p-test-a:phab-") && k.includes(`:${sha("9").slice(0, 12)}:as-sent-v2`));
+    assert.equal(again.length, 1, "compared again as it is now");
+    assert.ok(!sc.state().needsUser.some((n) => n.key.startsWith("resubmit:")), "not asked before that");
+    sc.complete(again[0], { output: { diff: "", method: "old-rebased" } });
+    sc.settle();
+    assert.ok(!sc.state().needsUser.some((n) => n.key.startsWith("resubmit:")), "nothing to resubmit");
+  });
+
   it("a diff submitted from a commit this repository doesn't have is compared with what the factory sent", () => {
     const sc = inReview();
     const sent = sc.state().patches["p-test-a"].sentSha!;

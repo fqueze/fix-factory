@@ -5091,10 +5091,15 @@ class Planner {
       const waiting = item?.state === "waiting for review";
       if (!waiting && !this.s.needsUser.some((n) => n.item === p.item && (n.key.startsWith("question:") || n.key.startsWith("disagrees:")))) continue;
       if (waiting && this.s.needsUser.some((n) => n.patch === p.id && (n.key.startsWith("resubmit:") || n.key.startsWith("reply:")))) continue;
-      // By its diff's commit: a rewrite that changed only its message or its sha doesn't make it again.
-      const inter = this.want(`interdiff:${p.id}:phab-${base.slice(0, 12)}:${(p.diffSha ?? p.sha).slice(0, 12)}:as-sent-v2`, () =>
-        this.cli("interdiff", "stack.ts", ["interdiff", "--cwd", st.worktree, "--as-sent", base, p.sha], { cwd: st.worktree, priority: REVIEW_PRIORITY, purpose: { patch: p.id, stack: st.id } }),
-      );
+      // By its diff's commit: a rewrite that changed only its message or its sha doesn't make it again. Unless it found a
+      // change: Phabricator's version is compared rebased on the patch's parent, which that rewrite may have changed (a
+      // patch under it landed, say), so the patch as it is now is compared again before you're asked.
+      const interdiff = (head: string) =>
+        this.want(`interdiff:${p.id}:phab-${base.slice(0, 12)}:${head.slice(0, 12)}:as-sent-v2`, () =>
+          this.cli("interdiff", "stack.ts", ["interdiff", "--cwd", st.worktree, "--as-sent", base, p.sha], { cwd: st.worktree, priority: REVIEW_PRIORITY, purpose: { patch: p.id, stack: st.id } }),
+        );
+      const kept = interdiff(p.diffSha ?? p.sha);
+      const inter = kept && p.diffSha !== undefined && p.diffSha !== p.sha && this.unsent(p, this.out<{ diff: string }>(kept).diff, this.answeredSinceSent(p)) ? interdiff(p.sha) : kept;
       if (!waiting) continue;
       // You dismissed asking to resubmit that same change: not asked again until it changes (a rebase doesn't).
       const dismissed = Math.max(0, ...[...this.view.dismissed].filter(([k]) => k.startsWith("resubmit:") && this.view.flagPatch.get(k) === p.id).map(([, t]) => t));
