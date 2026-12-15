@@ -2356,8 +2356,16 @@ class Planner {
   // bug) don't ask again: their commits go in it. An older ask is gone with the run that came after it.
   private pendingAsk(item: ItemView): JobRecord | undefined {
     const e = this.itemEpoch(item.id);
-    const ask = this.authorJobs(item.id).filter(succeeded).findLast((j) => !CHECK_RUNS.includes(j.purpose.reason ?? ""));
-    return ask && this.rep<{ tryRequest?: string }>(ask).tryRequest && this.makesAsk(item, ask) && !this.view.byKey.has(`author:${item.id}${e}:asked:${ask.job}`) ? ask : undefined;
+    const runs = this.authorJobs(item.id).filter((j) => succeeded(j) && !CHECK_RUNS.includes(j.purpose.reason ?? ""));
+    const asks = (j: JobRecord) => this.rep<{ tryRequest?: string }>(j).tryRequest !== undefined;
+    // Or an earlier run's whose push still waits for you, or for its planner's revision of what you said of it: a later
+    // run that answered something else (your message) doesn't take it back.
+    const own = `${item.id.replace(/^i-/, "").slice(0, 24)}-ask-`;
+    const waiting = (j: JobRecord) =>
+      Object.values(this.s.pushes).some((p) => p.id.startsWith(`${own}${shortHash([j.job]).slice(0, 4)}`) && !p.rev && !p.withdrawn && (p.declined === undefined || p.replan));
+    const latest = runs.at(-1);
+    const ask = latest && asks(latest) ? latest : runs.findLast((j) => asks(j) && waiting(j));
+    return ask && this.makesAsk(item, ask) && !this.view.byKey.has(`author:${item.id}${e}:asked:${ask.job}`) ? ask : undefined;
   }
 
   // Only the skip-ifs group's, an address-review's (a reviewer asked) and one asked by an author you've been talking to

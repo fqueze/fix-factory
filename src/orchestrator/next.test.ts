@@ -1995,6 +1995,30 @@ describe("4. investigate and fix", () => {
     assert.deepEqual(sc.settle(), ["wt:asked"]);
   });
 
+  it("a try push its author asked for that you revise goes back to its planner, after a later run of its author that answered something else", () => {
+    const sc = workList([group("ka", "a/test_a.js", "boom")]);
+    investigating(sc, "i-test-a");
+    const { job, planKey } = asking(sc);
+    sc.complete(planKey, { report: { pushes: [{ purpose: "p", tryArgs: ["fuzzy", "-q", "x"], rebuild: 1 }], feedback: [] } });
+    const push = `test-a-ask-${shortHash([job]).slice(0, 4)}`;
+    sc.settle();
+    sc.complete(`dry-run:${push}`, { output: dryOut });
+    sc.settle();
+    const plan = resumeAuthorPlan(sc.state(), sc.view(), "i-test-a", "continue", { message: "move that line" }, "investigating");
+    assert.ok(plan && plan !== "busy");
+    plan.purpose.key = "author:i-test-a:continue:c-2";
+    sc.startJob(plan);
+    sc.complete("author:i-test-a:continue:c-2", { report: fixed([sha("1")]) });
+    const later = sc.view().byKey.get("author:i-test-a:continue:c-2")![0].job;
+    sc.settle();
+    sc.complete(`import:${later}`, { output: imported(sha("1"), "Bug XXXXXXX - Fix a/test_a.js, r=smaug.", ["a/test_a.js"], null) });
+    sc.settle();
+    sc.complete(`review:p-test-a:${later}`, { report: ok });
+    sc.settle();
+    sc.add({ type: "try-declined", request: ID, push, text: "why both?", replan: true });
+    assert.ok(sc.settle().some((k) => k.startsWith(`${planKey}:revise:`)));
+  });
+
   it("a try push its author asked for that you decline resumes it with your text; discarding one says nothing", () => {
     for (const text of ["not worth it", "discarded"]) {
       const sc = workList([group("ka", "a/test_a.js", "boom")]);
