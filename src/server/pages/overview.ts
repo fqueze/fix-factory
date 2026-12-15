@@ -120,7 +120,7 @@ export function renderMain(requests: RequestState[], ctx: RenderContext): Html {
   const finished = byCreation.filter((r) => sectionOf(r) === "finished").sort((a, b) => (b.finishedAt ?? b.updatedAt).localeCompare(a.finishedAt ?? a.updatedAt));
   return html`<form class="ask cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory" }], "/")}<textarea class="oneline" name="text" required rows="1" placeholder="New request, or more for an active one: tell the factory… (e.g. “burn down dom/base/test”, or “Lando was down this morning, re-push what failed”)"></textarea><button class="btn">Send</button></form>
 
-  ${renderOnTry(requests)}
+  ${renderOnTry(requests, ctx.landoUrl)}
 
   ${queued.length ? html`<h2>Queued requests <span class="count">${queued.length}</span></h2>
   <div class="simple" id="section-queued">${queued.map(
@@ -155,25 +155,34 @@ function finishedRequests(finished: RequestState[], ctx: RenderContext): Html {
 const FINISHED_SHOWN = 5;
 
 // Its own box, refreshed on every change: a request's refresh redraws only that request.
-export function renderOnTry(requests: RequestState[]): Html {
-  return html`<div id="on-try">${renderRecentPushes(requests)}</div>`;
+export function renderOnTry(requests: RequestState[], landoUrl?: RenderContext["landoUrl"]): Html {
+  return html`<div id="on-try">${renderRecentPushes(requests, landoUrl)}</div>`;
 }
 
-// The pushes still running, one line each: what's on try right now, and which request it's for.
-export function renderRecentPushes(requests: RequestState[]): Html | null {
+// The pushes still running, one line each: what's on try right now, and which request it's for. Those Lando took and
+// hasn't landed on try yet too, linked to Treeherder by Lando's id.
+export function renderRecentPushes(requests: RequestState[], landoUrl?: RenderContext["landoUrl"]): Html | null {
   // Not a try-push request's own push (yours, read, never watched), nor those of a finished request: no result comes.
   const pushes = requests.filter((r) => r.step !== "done").flatMap((r) =>
     Object.values(r.pushes)
-      .filter((p) => p.rev && p.result === undefined && p.id !== "initial")
-      .reverse()
-      .map((p) => ({ r, p })),
+      .filter((p) => p.result === undefined && p.id !== "initial" && p.declined === undefined)
+      .map((p) => {
+        const job = Object.values(r.jobs).findLast((j) => j.purpose?.push === p.id && j.purpose.what === "push");
+        return { r, p, lando: !p.rev && job && (job.endedAt === undefined || job.exitCode === 0) ? landoUrl?.(job) : undefined };
+      })
+      .filter(({ p, lando }) => p.rev || lando)
+      .reverse(),
   );
   if (!pushes.length) {
     return null;
   }
   return html`<h2>On try now</h2>
   <div class="simple" id="recent-pushes">${pushes.map(
-    ({ r, p }) =>
-      html`<div class="row tryrow"><a class="mono" href="${pushUrl(p)}" target="_blank" rel="noopener">${p.rev!.slice(0, 12)}</a><span class="res ${pushResultClass(p)}">${pushStatus(p)}</span><a class="grow ellipsis" href="${requestUrl(r.id)}#push-${p.id}" title="${p.purpose}">${requestName(r).replace(/^Flakiness burndown: /, "")}: ${p.purpose}</a></div>`,
+    ({ r, p, lando }) =>
+      html`<div class="row tryrow">${
+        p.rev
+          ? html`<a class="mono" href="${pushUrl(p)}" target="_blank" rel="noopener">${p.rev.slice(0, 12)}</a><span class="res ${pushResultClass(p)}">${pushStatus(p)}</span>`
+          : html`<a class="mono" href="${lando}" target="_blank" rel="noopener" title="Submitted: Treeherder by Lando's id">Lando</a><span class="res run">waiting for Lando to land it</span>`
+      }<a class="grow ellipsis" href="${requestUrl(r.id)}#push-${p.id}" title="${p.purpose}">${requestName(r).replace(/^Flakiness burndown: /, "")}: ${p.purpose}</a></div>`,
   )}</div>`;
 }

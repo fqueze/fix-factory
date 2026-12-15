@@ -500,7 +500,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       return send(res, 200, "application/json", JSON.stringify(opts.sink.pending?.() ?? []));
     }
     if (path === "/fragments/on-try") {
-      return send(res, 200, "text/html; charset=utf-8", renderOnTry(opts.state.listRequests()).value);
+      return send(res, 200, "text/html; charset=utf-8", renderOnTry(opts.state.listRequests(), landoUrl).value);
     }
     if (path === "/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });

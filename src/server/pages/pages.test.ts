@@ -282,6 +282,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     // Once Lando took it: what it waits for, and where to follow it.
     const url = "https://treeherder.mozilla.org/jobs?repo=try&landoInstance=lando-prod-2025&landoCommitID=113484";
     const lando = rowOf(renderRequest(r, { ...ctx, landoUrl: () => url }, true).value, "push-unskip");
+    assert.match(renderRecentPushes([r], () => url)?.value ?? "", /<a class="mono" href="https:\/\/treeherder\.mozilla\.org\/jobs\?repo=try&amp;landoInstance=lando-prod-2025&amp;landoCommitID=113484"[^>]*>Lando<\/a><span class="res run">waiting for Lando to land it<\/span>[^]*#push-unskip/, "on try now too");
     assert.match(lando, /<span class="state">submitted, waiting for Lando to land it \(<span data-since[^]*?\) · <a href="https:\/\/treeherder\.mozilla\.org\/jobs\?repo=try&amp;landoInstance=lando-prod-2025&amp;landoCommitID=113484" target="_blank" rel="noopener">Treeherder ↗<\/a>/);
   });
 
