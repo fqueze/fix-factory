@@ -4082,8 +4082,7 @@ class Planner {
       const stack = this.view.byKey.get(`dry-run:${push.id}`)?.[0].purpose.stack;
       // Pushes made before this request (a split copies them) are evidence, routed already where they were made.
       if ((this.view.pushedAt.get(push.id) ?? Infinity) < Date.parse(this.s.createdAt)) continue;
-      // Only the patches it carried: one made since can't be what broke it.
-      if (stack && this.s.stacks[stack] && push.rev) this.routeTryFailures(push.id, this.s.stacks[stack].order.filter((pid) => this.pushed(push.id, pid)).map((pid) => this.s.patches[pid]));
+      if (stack && this.s.stacks[stack] && push.rev) this.routeTryFailures(push.id, this.carried(push.id, stack));
     }
     // Those asked of you before the factory settled them itself: settled now, from what the flag and its author said.
     for (const n of this.s.needsUser.filter((x) => x.key.startsWith("disowned:") && x.action === "Its author says these try failures aren't its patch's" && x.item && x.job)) {
@@ -4222,6 +4221,21 @@ class Planner {
     if (!commits?.length) return true;
     const shas = [...(this.s.patchShas[pid] ?? []), this.s.patches[pid].sha];
     return commits.some((c) => shas.some((sha) => sha.startsWith(c) || c.startsWith(sha)));
+  }
+
+  // The patches a push carried, in its order: one made since can't be what broke it, and one that left the stack since
+  // still did what it did there (its failures stay its own rather than fall on another patch, or become new).
+  // Without its commits, the stack's.
+  private carried(push: PushId, stack: string): PatchView[] {
+    const d = this.view.byKey.get(`dry-run:${push}`)?.find(succeeded);
+    const commits = d ? this.out<DryRunResult>(d).commits : [];
+    if (!commits.length) return this.s.stacks[stack].order.map((pid) => this.s.patches[pid]);
+    const at = (p: PatchView) => commits.findIndex((c) => [...(this.s.patchShas[p.id] ?? []), p.sha].some((sha) => sha.startsWith(c) || c.startsWith(sha)));
+    return Object.values(this.s.patches)
+      .map((p) => ({ p, n: at(p) }))
+      .filter((x) => x.n >= 0)
+      .sort((a, b) => a.n - b.n)
+      .map((x) => x.p);
   }
 
   private carries(push: PushId, pid: PatchId): boolean {
@@ -4443,7 +4457,6 @@ class Planner {
       const t = this.out<TryTable>(table);
       const byItem = new Map<ItemId, TryRow[]>();
       const unmatched: TryRow[] = [];
-      let rejected = false;
       // A DEBUG group's test failing is its results (reproResults), not a failure of the stack.
       // Its author may already have been resumed with the results (at the push's end, before this table was read).
       const pushedAt = this.view.pushedAt.get(push) ?? Infinity;
@@ -4460,10 +4473,11 @@ class Planner {
       const told = new Set(early ? this.out<TryTable>(early).rows.filter((r) => r.result === "fail").map((r) => `${r.test} ${r.config}`) : []);
       let authorsOwn = false;
       // What authors answered about failures pinned on their patches: the final run's triage reads it.
-      const said: { test: string; item: ItemId; said: string }[] = [];
+      const said: { test: string; item: ItemId; said: string; at: number }[] = [];
       for (const [item, rows] of byItem) {
         const fresh = rows.filter((r) => !told.has(`${r.test} ${r.config}`));
-        if (fresh.length) this.routeToAuthor(item, push, fresh.map(line), early ? ":final" : "");
+        // A closed item's author isn't resumed: its patch left the stack.
+        if (fresh.length && !TERMINAL.includes(this.s.items[item]?.state)) this.routeToAuthor(item, push, fresh.map(line), early ? ":final" : "");
         // An author that says they aren't its patch's: triaged like the others.
         let disowned = false;
         for (const suffix of ["", ":final"]) {
@@ -4471,8 +4485,7 @@ class Planner {
           const disagreement = r && this.rep<{ disagreement?: string }>(r).disagreement;
           if (disagreement) {
             unmatched.push(...rows.filter((x) => !unmatched.includes(x)));
-            for (const x of rows) said.push({ test: x.test, item, said: disagreement });
-            rejected = true;
+            for (const x of rows) said.push({ test: x.test, item, said: disagreement, at: r.end!.at });
             disowned = true;
           }
         }
@@ -4493,15 +4506,19 @@ class Planner {
           const item = c.verdict === "broken by patch" && c.patch ? (this.s.patches[c.patch] ?? this.patchBySha(c.patch))?.item : undefined;
           const a = item && this.view.byKey.get(`author:${item}${this.itemEpoch(item)}:try:${push}`)?.find(succeeded);
           const disagreement = a && this.rep<{ disagreement?: string }>(a).disagreement;
-          if (item && c.test && disagreement && !said.some((x) => x.test === c.test && x.item === item)) said.push({ test: c.test, item, said: disagreement });
+          if (item && c.test && disagreement && !said.some((x) => x.test === c.test && x.item === item)) said.push({ test: c.test, item, said: disagreement, at: a.end!.at });
         }
       }
-      // Rows an author handed back come after the first triage of the run: a triage of their own. So does an author's
-      // answer about a failure the early run's triage pinned on its patch.
+      // Once per run of the push, then again for an author's answer since (rows it handed back, an answer about a
+      // failure the early run's triage pinned on its patch): not for the stack changing, which only changes which
+      // patch a row matches.
       // v2: with the stack's patches, and pre-existing only when shown on central.
-      const key = `triage:${push}:${run}:v2${rejected ? `:${shortHash(unmatched.map((r) => `${r.test} ${r.config}`)).slice(0, 6)}` : ""}${said.length ? `:said-${shortHash(said.map((x) => `${x.test} ${x.item} ${x.said}`)).slice(0, 6)}` : ""}`;
+      const base = `triage:${push}:${run}:v2`;
+      const last = [...this.view.byKey].filter(([k]) => k === base || k.startsWith(`${base}:`)).flatMap(([, jobs]) => jobs.filter(succeeded)).sort((a, b) => a.startedAt - b.startedAt).at(-1);
+      const answered = said.filter((x) => !last || x.at > last.startedAt);
+      const key = `${base}${said.length ? `:said-${shortHash(said.map((x) => `${x.test} ${x.item} ${x.said}`)).slice(0, 6)}` : ""}`;
       const authorsSaid = said.map((x) => ({ test: x.test, patches: patches.filter((q) => q.item === x.item).map((q) => q.id), said: x.said }));
-      const triage = this.wantAgent(key, "triage", "triage-try", { rev: p.rev!, goal: p.purpose || "verify the stack", tableFile: file, logsDir: artifactsDir(this.config) }, {
+      const triage = last && !answered.length ? last : this.wantAgent(key, "triage", "triage-try", { rev: p.rev!, goal: p.purpose || "verify the stack", tableFile: file, logsDir: artifactsDir(this.config) }, {
         purpose: { push },
         files: [{ path: file, content: JSON.stringify({ rev: p.rev, patches: patches.map((x) => ({ id: x.id, sha: x.sha, title: x.title, files: this.patchFiles(x) })), rows: unmatched, unparsed: t.unparsed, ...(authorsSaid.length ? { authorsSaid } : {}) }, null, 2) + "\n" }],
       });
@@ -4577,15 +4594,15 @@ class Planner {
       }
       return;
     }
-    // Not its patch: a test with an open item of its own has its author told; the others are fixed as tests you ask for.
+    // Not its patch: a test with an open item of its own has its author told; the others are only noted.
     const blamed = this.s.items[item]?.group.tests[0];
     const same = (a: string, b: string) => a.endsWith(b) || b.endsWith(a);
-    const asked: string[] = [];
+    const others: string[] = [];
     let waiting = false;
     for (const test of new Set(cells.flatMap((c) => (c.test ? [c.test] : [])))) {
       const owner = Object.values(this.s.items).find((i) => i.id !== item && !TERMINAL.includes(i.state) && i.group.tests.some((t) => same(t, test)));
       if (!owner) {
-        asked.push(test);
+        others.push(test);
         continue;
       }
       const these = lines.filter((l) => l.startsWith(`- ${test} `));
@@ -4594,7 +4611,8 @@ class Planner {
       if (!this.view.byKey.has(told) && !this.startedKeys.has(told)) waiting = true;
       this.resumeAuthor(owner.id, told, "try", `A try push failed in your test:\n${these.join("\n")}\n\nIts triage pinned this on the fix of ${blamed ?? "another item"}, whose author showed it wasn't its patch's:\n${answer}\n\n${v.reason}\n\nCheck whether your fix covers this failure, and amend it if it doesn't.`);
     }
-    if (asked.length && !asked.every((t) => this.s.askedTests?.includes(t))) this.event(this.ev("tests-asked", { tests: asked, reason: `A try push failed in ${asked.length === 1 ? "this test" : "these tests"}; its triage pinned it on the fix of ${blamed ?? "another item"}, whose author showed it wasn't its patch's: ${answer}\n\n${v.reason}` }));
+    // The others are noted: you didn't ask for them, and a push's failures nothing of the stack caused aren't its items.
+    if (others.length) this.noteOnce(`Push ${push} failed in ${others.join(", ")}; its triage pinned ${others.length === 1 ? "it" : "them"} on the fix of ${blamed ?? "another item"}, whose author showed ${others.length === 1 ? "it" : "they"} weren't its patch's.`);
     if (!waiting) this.event(this.ev("user-done", { key, byFactory: true }));
   }
 

@@ -100,7 +100,7 @@ describe("commands", () => {
     assert.deepEqual(executed(sc), [{ ok: true, detail: undefined }, { ok: false, detail: "resubmit:a isn't a reorg to run" }]);
   });
 
-  it("not-its-patch sends a disowned failure to its test's own open item, and asks for the others to be fixed", () => {
+  it("not-its-patch sends a disowned failure to its test's own open item, and only notes the others: you didn't ask for them", () => {
     const sc = withPatch();
     sc.add({ type: "item-created", request: ID, item: "i-b", folder: "b", group: { message: "m", tests: ["b/test_b.js"], configs: [] } });
     const detail = "- a/test_a.js on linux: timed out\n- c/test_c.js on mac: leaked a window\n\nIts author: not mine, the profile shows why";
@@ -109,7 +109,8 @@ describe("commands", () => {
     assert.deepEqual(sc.open(), []);
     const told = sc.view().jobs.find((j) => j.purpose.key.startsWith("author:i-a:continue:"))!;
     assert.match(JSON.stringify(sc.plan(told.purpose.key)), /a\/test_a.js on linux: timed out[^]*fix of b\/test_b.js[^]*not mine, the profile shows why/);
-    assert.deepEqual(sc.of("tests-asked").map((e) => e.tests), [["c/test_c.js"]], "no open item of its own: asked to be fixed");
+    assert.deepEqual(sc.of("tests-asked"), [], "no open item of its own: not asked to be fixed");
+    assert.ok(sc.of("note").some((e) => /c\/test_c\.js/.test(e.text)), "noted");
   });
 
   it("decline-push declines a push waiting for you, with your reason", () => {

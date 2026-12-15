@@ -3665,14 +3665,14 @@ describe("6. verify on try", () => {
     assert.doesNotMatch(message, /submenu closed/, "a test failure of the older version may be fixed: only the build");
   });
 
-  it("an author's disowned failures, settled as not its patch, become a work item of their own: not yours", () => {
+  it("an author's disowned failures, settled as not its patch, are only noted: no work item you didn't ask for", () => {
     const { sc, push, settle } = disowned();
     sc.complete(settle, { report: { verdict: "not its patch", reason: "The profile shows the patched code never ran.", feedback: [] } });
     sc.settle();
     assert.ok(!sc.state().needsUser.some((x) => x.key === `disowned:${push}:i-test-b`));
-    const made = Object.values(sc.state().items).find((i) => i.group.tests.includes("z/test_z.js"));
-    assert.ok(made, "an item for the disowned failure");
-    assert.match(made.group.message, /submenu closed/);
+    assert.ok(!Object.values(sc.state().items).some((i) => i.group.tests.includes("z/test_z.js")), "no item for the disowned failure");
+    assert.deepEqual(sc.of("tests-asked"), []);
+    assert.ok(sc.of("note").some((e) => /z\/test_z\.js/.test(e.text)), "noted");
   });
 
   it("settled as its patch, go back to its author with what decided it; still disowned, or unclear, they're yours", () => {
@@ -3694,10 +3694,10 @@ describe("6. verify on try", () => {
     unclear.sc.settle();
     const flag = unclear.sc.state().needsUser.find((x) => x.key === `disowned:${unclear.push}:i-test-b`)!;
     assert.match(flag.detail ?? "", /Settling it: No profile of the failing task\./);
-    // You settle it: its author is right, and the failure becomes a work item of its own.
+    // You settle it: its author is right, and the failure is noted, not made a work item.
     command(unclear.sc, { cmd: "not-its-patch", key: flag.key });
     unclear.sc.settle();
-    assert.ok(Object.values(unclear.sc.state().items).some((i) => i.group.tests.includes("z/test_z.js")));
+    assert.ok(!Object.values(unclear.sc.state().items).some((i) => i.group.tests.includes("z/test_z.js")));
   });
 
   it("a push whose only failures are pre-existing or infra passes, and the request moves on", () => {
@@ -4009,6 +4009,51 @@ describe("6. verify on try, the patches a push carried", () => {
     sc.complete(`try-table:${push}:early`, { output: table([{ test: "z/test_z.js", config: "linux", result: "fail", failures: ["zap"], taskIds: ["T2"] }]) });
     const triage = sc.settle().find((k) => k.startsWith(`triage:${push}:early`))!;
     assert.deepEqual(JSON.parse(sc.plan(triage).files![0].content).patches.map((p: { id: string }) => p.id), ["p-test-b"]);
+  });
+  it("a patch leaving the stack since doesn't triage the push again, nor send its failures to another patch's author", () => {
+    const sc = stacked();
+    const planKey = sc.view().jobs.find((j) => j.purpose.what === "plan-pushes")!.purpose.key;
+    sc.complete(planKey, { report: { pushes: [{ purpose: "verify", tryArgs: ["fuzzy", "-q", "x"], rebuild: 5 }], feedback: [] } });
+    const [dry] = sc.settle();
+    const push = sc.purpose(dry).push!;
+    const { patches } = sc.state();
+    sc.complete(dry, { output: { command: ["./mach", "try", "fuzzy", "-q", "x"], taskCount: 5, tasks: [], tryTaskConfig: {}, commits: [patches["p-test-a"].sha, patches["p-test-b"].sha], warnings: [] } });
+    sc.add({ type: "user-done", request: ID, key: `approve-push:${push}` });
+    sc.settle();
+    sc.complete(`push:${push}`, { output: { rev: "fed", landoJobId: 1, treeherderUrl: "t" } });
+    sc.settle();
+    sc.add({ type: "try-finished", request: ID, push, result: "failures", summary: "s" });
+    sc.settle();
+    const rows = [
+      { test: "a/test_a.js", config: "linux", result: "fail", failures: ["boom"], taskIds: ["T1"] },
+      { test: "a/test_b.js", config: "linux", result: "fail", failures: ["bang"], taskIds: ["T2"] },
+      { test: "z/test_z.js", config: "linux", result: "fail", failures: ["zap"], taskIds: ["T3"] },
+    ];
+    sc.complete(`try-table:${push}:final`, { output: table(rows) });
+    sc.settle();
+    // i-test-a's author says its failure isn't its patch's: triaged again, with what it said.
+    sc.complete(`triage:${push}:final:v2`, { report: { cells: [{ test: "z/test_z.js", config: "linux", verdict: "infra", evidence: "worker lost" }], feedback: [] } });
+    const a = sc.view().jobs.findLast((j) => j.purpose.key.startsWith("author:i-test-a:") && j.end)!;
+    const inStack = sc.state().patches["p-test-a"];
+    sc.complete(`author:i-test-a:try:${push}`, { report: fixed(commitsOf(a.name, sc.reports.get(a.job)), { disagreement: "Not mine: the harness." }) });
+    sc.settle();
+    const answer = sc.view().byKey.get(`author:i-test-a:try:${push}`)![0].job;
+    if (sc.view().byKey.has(`import:${answer}`)) sc.complete(`import:${answer}`, { output: imported(commitsOf(a.name, sc.reports.get(a.job))[0], inStack.title, ["a/test_a.js"], 11) });
+    sc.settle();
+    const triages = () => sc.view().jobs.filter((j) => j.purpose.key.startsWith(`triage:${push}:`)).map((j) => j.purpose.key);
+    const again = triages().find((k) => k.includes(":said-"))!;
+    assert.ok(again, "triaged again for the answer");
+    sc.complete(again, { report: { cells: [{ test: "z/test_z.js", config: "linux", verdict: "infra", evidence: "worker lost" }], feedback: [] } });
+    sc.settle();
+    const before = triages().length;
+    const authors = sc.view().jobs.filter((j) => j.purpose.key.startsWith("author:")).length;
+    // i-test-b is closed and its patch leaves the stack.
+    sc.add({ type: "item-state", request: ID, item: "i-test-b", state: "handed back" });
+    const { id, ...st } = sc.state().stacks.root;
+    sc.add({ type: "stack", request: ID, stack: id, ...st, order: st.order.filter((p) => p !== "p-test-b") });
+    sc.settle();
+    assert.equal(triages().length, before, "no new triage");
+    assert.equal(sc.view().jobs.filter((j) => j.purpose.key.startsWith("author:")).length, authors, "no author resumed");
   });
 });
 

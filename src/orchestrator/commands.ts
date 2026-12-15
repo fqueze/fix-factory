@@ -853,7 +853,8 @@ export function commandEffects(c: Command, ctx: CommandContext): Effect[] {
         const [ok, error] = tell(item.id, `A try push failed in your test:\n${lines}\n\nIts triage pinned this on the fix of ${blamed ?? "another item"}, whose author showed it wasn't its patch's:\n${answer}\n\nCheck whether your fix covers this failure, and amend it if it doesn't.`);
         if (!ok) errors.push(`${test}: ${error}`);
       }
-      if (asked.length) ev({ type: "tests-asked", tests: asked, reason: `A try push failed in ${asked.length === 1 ? "this test" : "these tests"}; its triage pinned it on the fix of ${blamed ?? "another item"}, whose author showed it wasn't its patch's: ${answer}` });
+      // The others are noted: saying it isn't a patch's isn't asking for them to be fixed.
+      if (asked.length) ev({ type: "note", text: `A try push failed in ${asked.join(", ")}; its triage pinned ${asked.length === 1 ? "it" : "them"} on the fix of ${blamed ?? "another item"}, whose author showed ${asked.length === 1 ? "it" : "they"} weren't its patch's.` });
       if (errors.length) {
         done(false, errors.join("; "));
         break;
