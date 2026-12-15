@@ -8,7 +8,7 @@ import { landingState } from "../state/landing.ts";
 import type { Command } from "../types.ts";
 import type { JobPlan } from "./plan.ts";
 import type { EventInput } from "../state/events.ts";
-import { afterTheirDeps, commitsOf, itemWorktrees, LOST_TOGETHER, pendingDebugPush, resumeAuthorPlan, similarMessages, stackId } from "./next.ts";
+import { afterTheirDeps, commitsOf, itemWorktrees, keptOrder, LOST_TOGETHER, pendingDebugPush, resumeAuthorPlan, similarMessages, stackId } from "./next.ts";
 import { config, HOUR, ID, Scenario, sha } from "./testkit.ts";
 import { shortHash } from "./plan.ts";
 import { needsMetaBug, sameBugDraft } from "../state/meta-bug.ts";
@@ -8755,5 +8755,14 @@ describe("a plan request", () => {
     sc.add({ type: "item-asked", request: ID, title, task, tests: [], reason: "not filed anywhere" });
     sc.settle();
     assert.equal(Object.keys(sc.state().items).length, 1);
+  });
+});
+
+describe("keptOrder", () => {
+  it("keeps the stack's order, each fix's patches in the ordering's", () => {
+    const item = (pid: string) => pid.replace(/-\d$/, "");
+    // The stack has fix a as its author first had it (a-2 under a-3); the ordering, as its author has it now.
+    assert.deepEqual(keptOrder(["b", "a", "a-2", "a-3", "c"], ["a", "a-3", "a-2", "c", "b"], item), ["b", "a", "a-3", "a-2", "c"]);
+    assert.deepEqual(keptOrder(["b"], ["a", "b"], item), ["b", "a"]);
   });
 });

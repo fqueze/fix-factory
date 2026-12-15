@@ -281,6 +281,17 @@ export function next(s: RequestState, ctx: Ctx): Action[] {
 import { droppedPatch, outOfLatestFix, patchAt, patchId, patchIndex } from "../state/patch-ids.ts";
 export { droppedPatch, patchAt, patchId, patchIndex };
 
+// ids (in the ordering's order) in the stack's order, each fix's patches in the ordering's: its author's latest order
+// and what each lands after, which a fix its author reordered no longer has as the stack does. Each fix's patches go
+// where the stack had them.
+export function keptOrder(stack: PatchId[], ids: PatchId[], itemOf: (pid: PatchId) => string | undefined): PatchId[] {
+  const seq = [...stack.filter((pid) => ids.includes(pid)), ...ids.filter((pid) => !stack.includes(pid))];
+  const fix = (pid: PatchId) => itemOf(pid) ?? pid;
+  const queues = new Map<string, PatchId[]>();
+  for (const pid of ids) queues.set(fix(pid), [...(queues.get(fix(pid)) ?? []), pid]);
+  return seq.map((pid) => queues.get(fix(pid))!.shift()!);
+}
+
 // Not file-bug:<patch>, which earlier versions raised too early, and with the step's epoch: a
 // needs-user key is raised once, and a redone step 7 asks again.
 export function fileBugKey(patch: PatchId, epoch: string): string {
@@ -5734,7 +5745,7 @@ class Planner {
       const allLandable = phabNow !== undefined && o.order.filter((pid) => this.s.patches[pid]?.revision !== undefined).every((pid) => o.landable.includes(pid));
       // Otherwise those that can land go down, each where it is among them, and the others stay in the stack's order: what
       // a patch is built on (another fix's patches under it) is that order, not a dep.
-      const kept = (ids: PatchId[]) => [...st.order.filter((pid) => ids.includes(pid)), ...ids.filter((pid) => !st.order.includes(pid))];
+      const kept = (ids: PatchId[]) => keptOrder(st.order, ids, (pid) => this.s.patches[pid]?.item);
       const target = allLandable ? [...phabNow.filter((pid) => o.order.includes(pid)), ...o.order.filter((pid) => !phabNow.includes(pid))] : [...kept(o.order.filter((pid) => o.landable.includes(pid))), ...kept(o.order.filter((pid) => !o.landable.includes(pid)))];
       // Landed patches leave the order once central has them: one landed on autoland only stays at the bottom, as the
       // patches above it build on it; the rewrite on central finds those it has empty.
