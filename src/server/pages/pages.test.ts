@@ -2181,7 +2181,7 @@ describe("a push after an earlier one of the stack", () => {
     r.pushChanges = { root: { since: "prev", changes: [{ patch: "p-glean", status: "changed", old: "c", new: "e" }], removed: [] }, [`asked:${item}`]: { since: "prev", changes: [{ patch: "p-panel", status: "changed", old: "a", new: "b", interdiffFile: "x.diff" }], removed: [] } };
     const row = rowOf(renderRequest(r, { ...ctx, readData: (f) => (f === "x.diff" ? "-old\n+new\n" : undefined) }, true).value, "push-asked");
     assert.match(row, /Changed since push .*20 failed/);
-    assert.match(row, /<b>changed<\/b>: <a href="#patch-p-panel">[^]*<summary>Interdiff<\/summary>/);
+    assert.match(row, /<summary><b>changed<\/b> <span class="diffcount" title="Its interdiff"><span class="a">\+1<\/span> <span class="r">−1<\/span><\/span>: <a href="#patch-p-panel">/, "its interdiff opens from it, with its line counts");
     assert.doesNotMatch(row, /patch-p-glean/);
   });
 
@@ -2190,7 +2190,8 @@ describe("a push after an earlier one of the stack", () => {
     r.pushes.prev = { id: "prev", purpose: "verify", command: [], number: 1, rev: "abc", url: "https://treeherder.mozilla.org/jobs?repo=try&revision=abc", result: "failures", summary: "20 failed" };
     r.pushes.next = {
       id: "next",
-      purpose: "verify again",
+      title: "Verify again",
+      purpose: "verify again, across browser-chrome",
       command: [],
       since: "prev",
       regressions: [
@@ -2215,9 +2216,10 @@ describe("a push after an earlier one of the stack", () => {
     assert.match(row, /not from the stack: central fails the same way <span class="count">1<\/span><\/h5><ul class="regressions"><li>[^]*?timeout in browser_nimbus\.js on linux<\/p><\/div><\/div><div[^>]*>central shows it at 2%<\/div><div class="next">→ <a href="#[^"]*">[^<]+<\/a><\/div>/);
     assert.doesNotMatch(row, /broken by [^·]*· central shows it/);
     assert.match(row, /Changed since push .*20 failed/);
-    assert.match(row, /<b>changed<\/b>: <a href="#patch-p-panel">/);
+    assert.match(row, /<b>changed<\/b> <span class="diffcount"[^]*?<\/span><\/span>: <a href="#patch-p-panel">/);
+    assert.doesNotMatch(row, /What it showed/, "nothing before it's made");
+    assert.match(row, /<div class="rowbody"><div class="purpose">verify again, across browser-chrome<\/div>/, "its goal, once approved");
     assert.doesNotMatch(row, /href="#patch-p-glean"/, "unchanged patches aren't listed");
-    assert.match(row, /<summary>Interdiff<\/summary>/);
     assert.match(row, /<b>gone<\/b>: DEBUG - log/);
 
     // A push planned before, waiting for you: the stack's changes since its last push all the same.
@@ -2225,7 +2227,7 @@ describe("a push after an earlier one of the stack", () => {
     r.jobs["j-dry-older"] = { job: "j-dry-older", kind: "script", name: "try.ts dry-run", purpose: { key: "dry-run:older", what: "dry-run", push: "older", stack: "root" }, startedAt: "2026-10-15T08:00:00.000Z" } as unknown as RequestState["jobs"][string];
     r.needsUser.push({ key: "approve-push:older", action: "a", detail: "d", push: "older", since: "2026-10-15T08:00:00.000Z" });
     const waiting = rowOf(renderRequest(r, { ...ctx, readData: () => "-old\n+new\n" }, true).value, "push-older");
-    assert.match(waiting, /Changed since push .*<b>changed<\/b>: <a href="#patch-p-panel">/s);
+    assert.match(waiting, /Changed since push .*<b>changed<\/b> <span class="diffcount".*?<\/span><\/span>: <a href="#patch-p-panel">/s);
     assert.doesNotMatch(waiting, /The regressions of push/);
   });
 });

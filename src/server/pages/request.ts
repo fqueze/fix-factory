@@ -1510,6 +1510,18 @@ function replyRows(text: string): number {
   return Math.min(8, text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 110)), 0));
 }
 
+// The lines a diff adds and removes (not those that changed only with the base).
+function lineCounts(lines: string[]): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of lines) {
+    if (/^(\+\+\+|---) /.test(line)) continue;
+    if (line[0] === "+") added++;
+    else if (line[0] === "-") removed++;
+  }
+  return { added, removed };
+}
+
 // Each file a diff changes, with its lines added and removed (not those that changed only with the base), then their total.
 function diffStat(lines: string[]): Html {
   const files: { name: string; added: number; removed: number }[] = [];
@@ -1637,7 +1649,8 @@ function pushRowOf(r: RequestState, p: PushView, ctx: RenderContext): Html {
     // While it waits for you, what it would run; once made, what came of it, its jobs and command folded under it.
     // While it waits for you, what it would run is in sight once opened, without a fetch.
     ...(waiting ? {} : { lazy: { r, ctx } }),
-    body: () => html`${sinceSection(r, p, ctx)}${waiting ? null : pushAnalysis(r, p, ctx)}${
+    // Its goal, said while it waited for you, stays in sight once you've decided.
+    body: () => html`${!waiting && p.title && p.purpose ? html`<div class="purpose">${p.purpose}</div>` : null}${sinceSection(r, p, ctx)}${waiting ? null : pushAnalysis(r, p, ctx)}${
       waiting ? pushJobs(p) : html`<details class="fold" data-fold="pushjobs-${p.id}"><summary>Its jobs, commits and command</summary>${pushJobs(p)}</details>`
     }${revisable(r, p) ? reviseBox(r, p) : null}`,
   });
@@ -1722,9 +1735,11 @@ function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | 
           : html`<ul class="changes">${firstTwo(`since-changed-${p.id}`, changed.map((c) => {
               const text = c.interdiffFile ? ctx.readData?.(c.interdiffFile) : undefined;
               const said = authorSaid(r, c.patch);
-              return html`<li><b>${c.status === "new" ? "new" : "changed"}</b>: <a href="#patch-${c.patch}">${title(c.patch)}</a>${said ? html`<div class="sub clamp1" title="${said}">${said}</div>` : null}${
-                text === undefined ? null : html`<details class="fold" data-fold="since-${p.id}-${c.patch}"><summary>Interdiff</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details>`
-              }</li>`;
+              const head = html`<a href="#patch-${c.patch}">${title(c.patch)}</a>${said ? html`<div class="sub clamp1" title="${said}">${said}</div>` : null}`;
+              if (text === undefined) return html`<li><b>${c.status === "new" ? "new" : "changed"}</b>: ${head}</li>`;
+              // Its interdiff opens from its "changed", which says how much changed.
+              const { added, removed } = lineCounts(text.split("\n"));
+              return html`<li><details class="fold" data-fold="since-${p.id}-${c.patch}"><summary><b>changed</b> <span class="diffcount" title="Its interdiff"><span class="a">+${added}</span> <span class="r">−${removed}</span></span>: ${head}</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details></li>`;
             }))}${firstTwo(`since-gone-${p.id}`, changes.removed.map((x) => html`<li><b>gone</b>: ${x.title}</li>`))}</ul>`
       }`
     : null;
@@ -1966,7 +1981,10 @@ function pushAnalysis(r: RequestState, p: PushView, ctx: RenderContext): Html | 
 }
 
 function stackPushAnalysis(r: RequestState, p: PushView, ctx: RenderContext, commits: string[]): Html | null {
+  // Nothing shown before it's made, nor a fix held before it finished.
+  if (!p.rev) return null;
   const o = stackOutcome(r, p, commits);
+  if (p.result === undefined) o.held = [];
   if (!o.failed.length && !o.others.length && !o.held.length) return null;
   const testLine = (t: FailedTest, next: Html | null) =>
     html`<li>${t.test}${t.configs.length ? html` <span class="sub">on ${t.configs.join(", ")}</span>` : null}${t.evidence ? html`<div class="sub clamp1" data-expand title="Click to see all of it">${t.evidence}</div>` : null}${next ? html`<div class="next">→ ${next}</div>` : null}</li>`;

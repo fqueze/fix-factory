@@ -165,6 +165,7 @@ table.diffstat { width: auto; margin: 0 0 6px; font: 12px/1.45 ui-monospace, Men
 .diffstat td { padding: 0 12px 0 0; border: 0; text-align: right; } .diffstat td:first-child { text-align: left; }
 .diffstat .total td { border-top: 1px solid var(--border); font-weight: 600; }
 .diffstat .a { color: var(--good); } .diffstat .r { color: var(--critical); }
+.diffcount { font-weight: 400; font-size: .9em; } .diffcount .a { color: var(--good); } .diffcount .r { color: var(--critical); }
 .clip > .clip-toggle { display: block; margin: 2px 0 0; }
 .clip:not(.shown) > .clip-toggle > .less, .clip.shown > .clip-toggle > .more { display: none; }
 pre.diff .a { color: var(--good); } pre.diff .r { color: var(--critical); } pre.diff .h { color: var(--text-muted); } pre.diff .rebase { opacity: .45; }
@@ -737,3 +738,4 @@ details.row[data-item][open] > .under > .lines { display: none; }
 .rowbody > .ppart > .pline { white-space: normal; overflow: visible; font-weight: 500; }
 .rowbody > .ipart > .lines { display: flex; flex-direction: column; }
 .rowbody > .ipart > .lines .state { white-space: normal; overflow-wrap: anywhere; }
+.rowbody > .purpose { margin: 2px 0 6px; }
