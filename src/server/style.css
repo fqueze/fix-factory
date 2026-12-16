@@ -768,7 +768,6 @@ table.fails { width: 100%; margin: 2px 0 8px; border-collapse: collapse; table-l
 table.fails td { padding: 3px 6px; vertical-align: top; border-top: 1px solid var(--border); font-size: 12px; }
 table.fails tr:first-child td { border-top: none; }
 table.fails tr.dhead td { padding: 2px 6px; font-weight: 600; background: var(--track); line-height: 16px; }
-table.fails tr.dhead .count { color: var(--text-muted); font-weight: 400; font-size: 11px; }
 table.fails tr.dhead a { font-weight: 600; }
 table.fails td.n { font-weight: 600; color: var(--critical); text-align: right; }
 table.fails td.n.int { color: var(--serious); }

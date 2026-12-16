@@ -54,7 +54,7 @@ function decisionsOf(row: string): string[] {
     const title = text(sec.slice(0, sec.indexOf('<span class="count">')));
     const body = sec.slice(sec.indexOf("<tbody>"), sec.indexOf("</tbody>"));
     return body.split('<tr class="dhead"><td colspan="5">').slice(1).map((g) => {
-      const head = g.slice(0, g.indexOf("</td></tr>")).replace(/ <span class="count">\d+<\/span>$/, "");
+      const head = g.slice(0, g.indexOf("</td></tr>")).replace(/^\d+ /, "");
       const tests = [...g.matchAll(/<div class="path">([^]*?)<\/div>(?:<div class="msg[^>]*>[^]*?<\/div>)?(?:<div class="why">→ ([^]*?)<\/div>)?<\/td>/g)].map(([, t, why]) => `${text(t)}${why ? ` (${text(why)})` : ""}`);
       return `${title}: ${text(head)}: ${tests.join(", ")}`;
     });
@@ -2320,6 +2320,8 @@ describe("a push's failures as triaged", () => {
     // One row for a test, whatever triage named it: its configs together.
     assert.match(row, /<tr title="linux, mac, windows\nTypeError again">/);
     assert.match(row, />Leave as a follow-up<\/button>/);
+    // A heading of several says how many first.
+    assert.match(row, /<tr class="dhead"><td colspan="5">7 not from the stack: /);
   });
 });
 

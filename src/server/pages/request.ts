@@ -1999,7 +1999,7 @@ function pushAnalysis(r: RequestState, p: PushView, ctx: RenderContext): Html | 
     // The largest first: what most of them came to.
     // One table, a heading row for each decision.
     return html`<h5 class="verdict">${title} <span class="count">${plural(these.length, "test")}</span></h5><table class="fails"><colgroup><col class="c-n"><col class="c-st"><col class="c-os"><col class="c-b"><col></colgroup><tbody>${[...groups.values()].sort((a, b) => b.length - a.length).map(
-      (ts) => html`<tr class="dhead"><td colspan="5">${ts[0].decision.head}${ts.length > 1 ? html` <span class="count">${ts.length}</span>` : null}</td></tr>${ts.map(failRow)}`,
+      (ts) => html`<tr class="dhead"><td colspan="5">${ts.length > 1 ? `${ts.length} ` : null}${ts[0].decision.head}</td></tr>${ts.map(failRow)}`,
     )}</tbody></table>`;
   });
   return html`<h4 class="part">What it showed</h4>${tally}${held}${sections}`;
