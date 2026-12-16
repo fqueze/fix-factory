@@ -46,6 +46,19 @@ function fixOf(h: string, id: string): string {
   return h.slice(start);
 }
 
+// What a push's row says the factory did with the tests that failed in it, as text: "section: heading: tests", with
+// each test's own line after it.
+function decisionsOf(row: string): string[] {
+  const text = (h: string) => h.replace(/<form[^]*?<\/form>/g, "").replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+  return row.split('<h5 class="verdict">').slice(1).flatMap((sec) => {
+    const title = text(sec.slice(0, sec.indexOf('<span class="count">')));
+    return [...sec.matchAll(/<div class="dgroup"><div class="dhead">→ ([^]*?)<\/div><table class="fails"><tbody>([^]*?)<\/tbody>/g)].map(([, head, body]) => {
+      const tests = [...body.matchAll(/<div class="path">([^]*?)<\/div>(?:<div class="msg[^>]*>[^]*?<\/div>)?(?:<div class="why">→ ([^]*?)<\/div>)?<\/td>/g)].map(([, t, why]) => `${text(t)}${why ? ` (${text(why)})` : ""}`);
+      return `${title}: ${text(head.replace(/ <span class="count">\d+<\/span>$/, ""))}: ${tests.join(", ")}`;
+    });
+  });
+}
+
 function rowOf(h: string, id: string): string {
   const m = new RegExp(`<details class="row(?: you)?(?: b-[a-z-]+)?" id="${id}"`).exec(h);
   assert.ok(m, id);
@@ -1958,18 +1971,21 @@ describe("a made push's row", () => {
   const stateOf = (row: string) => /<span class="state">(.*?)<\/span>/.exec(row)?.[1];
   const cell = (test: string, verdict: string, config = "linux") => ({ test: `dom/indexedDB/test/unit/${test}`, config, verdict, evidence: `why ${test}` }) as NonNullable<RequestState["pushes"][string]["analysis"]>[number];
 
-  it("says what the factory made of its failures: verdict counts, then the list, its jobs and command folded", () => {
+  it("says what the factory did with each test that failed: by what it did, then why, its jobs and command folded", () => {
     const r = made();
     r.pushes.initial.analysis = [cell("test_a.js", "infra"), cell("test_b.js", "infra", "mac"), cell("test_c.js", "pre-existing")];
     const row = rowOf(renderRequest(r, ctx, true).value, "push-initial");
-    assert.equal(stateOf(row), "14 failures, 2 groups · 2 infra, 1 failing");
-    assert.match(row, /<h4 class="part">What the factory made of its failures<\/h4><h5 class="verdict">infra: the job failed, not a test <span class="count">2 failures<\/span><\/h5><ul class="analysis"><li>test_a\.js <span class="sub">on linux<\/span><div class="sub clamp1"[^>]*>why test_a\.js<\/div><\/li>/);
-    assert.ok(row.indexOf(">infra: ") < row.indexOf(">failing <"), "by verdict, what needs attention first");
+    assert.equal(stateOf(row), "14 failures, 2 groups · 3 tests: 3 ignored");
+    assert.deepEqual(decisionsOf(row), [
+      "Ignored: infra: the job failed, not a test; a retrigger is a push, ask for it: test_a.js, test_b.js",
+      "Ignored: central fails the same way: not this request's to fix: test_c.js",
+    ]);
+    // Triage's evidence is the row's tooltip.
+    assert.match(row, /<tr title="linux\nwhy test_a\.js">/);
     // A job that failed as a whole, which triage names by its manifest or task id: named by its job.
     r.pushes.initial.analysis = [cell("a/mochitest.toml", "infra"), { ...cell("x", "infra"), test: undefined, taskId: "fRPeDsC6TZ" }];
     const jobs = rowOf(renderRequest(r, ctx, true).value, "push-initial");
-    assert.match(jobs, /infra: the job failed, not a test <span class="count">1 failure<\/span><\/h5><ul class="analysis"><li>linux<div/);
-    assert.doesNotMatch(jobs, /mochitest\.toml|fRPeDsC6TZ/);
+    assert.deepEqual(decisionsOf(jobs), ["Ignored: infra: the job failed, not a test; a retrigger is a push, ask for it: linux"]);
     assert.match(row, /<details class="fold" data-fold="pushjobs-initial"><summary>Its jobs, commits and command<\/summary><pre class="mono command">/);
   });
 
@@ -1982,10 +1998,20 @@ describe("a made push's row", () => {
     ];
     r.pushes.initial.analysis = [cell("test_a.js", "infra")];
     const row = rowOf(renderRequest(r, ctx, true).value, "push-initial");
-    assert.equal(stateOf(row), "14 failures, 2 groups · 1 test to their work items · 1 infra");
-    assert.match(row, new RegExp(`<h5 class="verdict">to their work items <span class="count">2 tests</span></h5><ul class="analysis"><li>test_quota\\.js <span class="sub">on linux/opt-xpcshell, mac/opt-xpcshell</span><div class="next">→ <a href="#[^"]+">`));
-    assert.match(row, /<li>test_nobody\.js <span class="sub">on linux\/opt-xpcshell<\/span><div class="next">→ no work item for it<\/div><\/li>/);
-    assert.ok(row.indexOf("to their work items <") < row.indexOf(">infra: "));
+    assert.equal(stateOf(row), "14 failures, 2 groups · 3 tests: 1 worked on, 1 ignored, 1 not decided");
+    assert.deepEqual(decisionsOf(row), [
+      "Worked on: its work item has it: test_quota.js (its work item: needs you: Someone else may be fixing test_quota.js)",
+      "Ignored: infra: the job failed, not a test; a retrigger is a push, ask for it: test_a.js",
+      "Not decided: not triaged: test_nobody.js",
+    ]);
+    // As try.html shows a test: where it failed.
+    assert.match(row, /<td class="chips"><span class="fchip os-linux">Linux<\/span><\/td><td class="chips"><span class="fchip b-opt">opt<\/span><\/td>/);
+    // Read since with its messages and reruns: those, and an intermittent one is ignored.
+    r.pushes.initial.failing[1] = { ...r.pushes.initial.failing[1], jobs: 1, passed: 1, failures: ["Test timed out"], intermittent: true };
+    const again = rowOf(renderRequest(r, ctx, true).value, "push-initial");
+    assert.ok(decisionsOf(again).includes("Ignored: passed on rerun: an intermittent failure, not this request's to fix: test_nobody.js passed on rerun"));
+    assert.match(again, /<td class="n int" title="Failed in 1 job, passed in 1">1<span class="of">\/2<\/span><\/td><td><span class="st timeout" title="It timed out">TIMEOUT<\/span>/);
+    assert.match(again, /<div class="msg mono clamp1"[^>]*>Test timed out<\/div>/);
   });
 
   it("names the groups whose authors got its failures", () => {
@@ -2016,12 +2042,13 @@ describe("a made push's row", () => {
     // The other tests that failed in it, to their work items.
     const other = Object.values(r.items).find((i) => i.id !== "i-idb-quota")!;
     r.pushes["idb-quota-ask-b461"].failing = [{ test: other.group.tests[0], configs: ["test-linux/opt-xpcshell"] }];
-    assert.equal(state(), "14 failures, 2 groups · 1 other test to their work items · its author: fix verified locally: not its patch");
+    assert.equal(state(), "14 failures, 2 groups · 1 test: 1 worked on · its author: fix verified locally: not its patch");
     // One you dropped that another request has: that request's.
     other.state = "handed back";
     const elsewhere = { ...r, id: "r-other", title: "Other failures" };
     const row = () => rowOf(renderRequest(r, { ...ctx, testElsewhere: (t) => (t === other.group.tests[0] ? elsewhere : undefined) }, true).value, "push-idb-quota-ask-b461");
-    assert.match(row(), /<div class="next">→ left to <a href="\/requests\/r-other">Other failures<\/a><\/div>/);
+    assert.match(decisionsOf(row())[0], /^Ignored: left to Other failures: it has a work item for it: /);
+    assert.match(row(), /→ left to <a href="\/requests\/r-other">Other failures<\/a>: it has a work item for it/);
   });
 
   it("a green push says only that", () => {
@@ -2029,7 +2056,7 @@ describe("a made push's row", () => {
     r.pushes.initial = { ...r.pushes.initial, result: "green", summary: "green" };
     const row = rowOf(renderRequest(r, ctx, true).value, "push-initial");
     assert.equal(stateOf(row), "green");
-    assert.doesNotMatch(row, /What the factory made/);
+    assert.doesNotMatch(row, /What it showed/);
   });
 });
 
@@ -2259,7 +2286,7 @@ describe("approving a push", () => {
 });
 
 describe("a push's failures as triaged", () => {
-  it("one row per test with its configs, by verdict, broken by patch first naming the patch, more than 5 folded", () => {
+  it("one row per test with its configs, under what was done with it: those blamed on a patch name it", () => {
     const r = structuredClone(get("r-20261005-newtab"));
     const sha = r.patches["p-panel"].sha;
     const cells = [
@@ -2279,18 +2306,21 @@ describe("a push's failures as triaged", () => {
     r.pushChanges = {};
     r.jobs["j-dry-x"] = { job: "j-dry-x", kind: "script", name: "try.ts dry-run", purpose: { key: "dry-run:x", what: "dry-run", push: "x", stack: "root" }, startedAt: r.createdAt } as unknown as RequestState["jobs"][string];
     const row = rowOf(renderRequest(r, ctx, true).value, "push-x");
-    assert.ok(row.indexOf(">broken by patch <") < row.indexOf(">not from the stack: "));
-    assert.match(row, /<li>t\/test_b\.js <span class="sub">on linux, mac, windows<\/span> <span class="sub">· <a href="#patch-p-panel">[^<]*<\/a><\/span><div[^>]*>TypeError again<\/div><div class="next">→ not sent to its author: they changed the patch since this push, and its next push tells <form[^]*?>Leave as a follow-up<\/button><\/form><\/div><\/li>/);
-    assert.match(row, /broken by patch <span class="count">1 test<\/span>/);
-    assert.match(row, /not from the stack: central fails the same way <span class="count">7 tests<\/span>/);
-    assert.match(row, /<summary>\+2 more<\/summary>/);
-    assert.match(row, /<li>t\/test_new\.js [^]*?<div class="next">→ looked into: <a href="#item-i-new">/);
-    assert.match(row, /<li>t\/test_none\.js [^]*?<div class="next">→ no fix for it yet<\/div>/);
+    const panel = r.patches["p-panel"].title.replace(/^Bug \d+ - /, "");
+    assert.deepEqual(decisionsOf(row), [
+      `Worked on: blamed on ${panel} · not sent to its author: they changed the patch since this push, and its next push tells: t/test_b.js`,
+      "Ignored: not from the stack: central fails the same way, outside browser/extensions/newtab/test/browser: not this request's to fix: t/test_0.js, t/test_1.js, t/test_2.js, t/test_3.js, t/test_4.js, t/test_5.js, t/test_6.js",
+      "Ignored: closed by the author of its work item: t/test_new.js (its work item: closed)",
+      "Not decided: no work item for it yet: t/test_none.js",
+    ]);
+    // One row for a test, whatever triage named it: its configs together.
+    assert.match(row, /<tr title="linux, mac, windows\nTypeError again">/);
+    assert.match(row, />Leave as a follow-up<\/button>/);
   });
 });
 
 describe("a push of the stack", () => {
-  it("says which of its fixes held, which failed, and where the fix of each other test that failed is", () => {
+  it("says which of its fixes held, which failed, and what was done with each other test that failed", () => {
     const r = { ...structuredClone(get("r-20261005-newtab")), kind: "burndown" as const, folder: "browser/extensions/newtab/test/browser" };
     const f = (t: string) => `browser/extensions/newtab/test/browser/${t}`;
     const dry = (push: string) =>
@@ -2310,13 +2340,18 @@ describe("a push of the stack", () => {
     r.pushes.y = { id: "y", purpose: "verify nimbus", command: [] };
     r.needsUser.push({ key: "approve-push:y", action: "a", detail: "d", push: "y", since: "2026-10-15T08:00:00.000Z" });
     const row = rowOf(renderRequest(r, { ...ctx, pushCommits: (_r, p) => commits[p.id] }, true).value, "push-x");
-    assert.match(/<span class="state">(.*?)<\/span>/.exec(row)![1], / · 2 fixes held, 1 fix failed, 4 other tests failed$/);
-    assert.match(row, /fixes that held: their tests didn&#39;t fail <span class="count">2<\/span>[^]*browser_topsites_sponsored\.js[^]*browser_trainhop\.js/);
-    assert.match(row, /fixes in it that failed <span class="count">1<\/span><\/h5><ul class="analysis"><li><a href="#patch-p-panel">[^]*browser_panel_list\.js/);
-    assert.match(row, /<li>browser_nimbus\.js [^]*?<div class="next">→ a fix made since, in <a href="#push-y">planned push<\/a> \(waiting for your approval\)<\/div>/);
-    assert.match(row, /<li>browser_other\.js [^]*?<div class="next">→ fails the same way on central · no work item for it yet<\/div>/);
-    assert.match(row, /<li>toolkit\/x\/browser_far\.js [^]*?<div class="next">→ fails the same way on central · outside browser\/extensions\/newtab\/test\/browser: no work item for it<\/div>/);
-    assert.match(row, /<li>T9[^]*?<div class="next">→ infra: a retrigger is a push, ask for it<\/div>/);
+    assert.match(/<span class="state">(.*?)<\/span>/.exec(row)![1], / · 2 fixes held, 1 fix failed · 5 tests: 2 worked on, 2 ignored, 1 not decided$/);
+    assert.match(row, /<div class="held">Fixes that held, their tests didn't fail: <a href="#patch-p-sponsored">[^]*?<a href="#patch-p-glean">/);
+    const panel = r.patches["p-panel"].title.replace(/^Bug \d+ - /, "");
+    assert.deepEqual(decisionsOf(row), [
+      `Worked on: its fix in this push failed: ${panel} · waiting for review: browser_panel_list.js`,
+      "Worked on: a fix made since: browser_nimbus.js (its work item, in planned push (waiting for your approval))",
+      "Ignored: not from the stack: central fails the same way, outside browser/extensions/newtab/test/browser: not this request's to fix: toolkit/x/browser_far.js",
+      "Ignored: infra: the job failed, not a test; a retrigger is a push, ask for it: T9",
+      // Of its folder: the burndown's to fix, though central fails it too.
+      "Not decided: no work item for it yet: browser_other.js",
+    ]);
+    assert.match(row, /in <a href="#push-y">planned push<\/a> \(waiting for your approval\)/);
   });
 });
 

@@ -760,3 +760,42 @@ div.asks > .fixrow { border-bottom: 0; }
 ul.changes li:not(.more):has(> details.fold) { list-style: none; }
 ul.changes li:not(.more) > details.fold > summary { font-size: inherit; color: inherit; padding: 0; }
 ul.changes li:not(.more) > details.fold > summary::before { display: inline-block; width: 1em; margin-left: -1em; }
+
+/* A try push's results, as try.html shows them: one table row a test, under what the factory did with it. */
+.tally { margin: 2px 0 4px; }
+.held { margin: 4px 0; }
+.dgroup { margin: 4px 0 8px; }
+.dhead { margin: 2px 0; }
+.dhead .count { color: var(--text-muted); font-size: 11px; }
+table.fails { width: 100%; border-collapse: collapse; table-layout: fixed; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; }
+table.fails td { padding: 3px 6px; vertical-align: top; border-top: 1px solid var(--border); font-size: 12px; }
+table.fails tr:first-child td { border-top: none; }
+table.fails td.n { width: 34px; font-weight: 600; color: var(--critical); text-align: right; }
+table.fails td.n.int { color: var(--serious); }
+table.fails td.n .of { font-weight: 400; color: var(--text-muted); font-size: 11px; }
+table.fails td:nth-child(2) { width: 58px; }
+table.fails td.chips { width: 120px; }
+table.fails td.chips + td.chips { width: 74px; }
+table.fails td.t { overflow: hidden; }
+table.fails .path { overflow-wrap: anywhere; }
+table.fails .path .int { color: var(--serious); font-size: 11px; margin-left: 4px; }
+table.fails .msg { color: var(--text-muted); font-size: 11px; }
+table.fails .st { display: inline-block; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 15px; }
+.st.fail { color: #a53737; background: #f7e6e6; }
+.st.timeout { color: #9a4a0a; background: #fbede1; }
+.st.slow { color: #726f56; background: #fdf3da; }
+.fchip { display: inline-block; margin: 0 3px 1px 0; padding: 0 4px; border-radius: 3px; font-size: 10px; line-height: 15px; color: var(--text-secondary); background: var(--track); }
+.fchip.os-linux { color: #1c5cab; background: #e3edf9; }
+.fchip.os-macos { color: #7a3d9a; background: #f1e6f7; }
+.fchip.os-windows { color: #1f7a3d; background: #e3f4e8; }
+.fchip.b-debug { color: #9a4a0a; background: #fbede1; }
+@media (prefers-color-scheme: dark) {
+  .st.fail { color: #f0a0a0; background: #3a1c1c; }
+  .st.timeout { color: #f0b98a; background: #3a2616; }
+  .st.slow { color: #e0d39a; background: #33301a; }
+  .fchip.os-linux { color: #9cc3f2; background: #1b2a3d; }
+  .fchip.os-macos { color: #d3b0ee; background: #2c1f38; }
+  .fchip.os-windows { color: #9ad8ad; background: #1b3324; }
+  .fchip.b-debug { color: #f0b98a; background: #3a2616; }
+}
+table.fails .why { font-size: 12px; }

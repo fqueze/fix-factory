@@ -4486,9 +4486,19 @@ class Planner {
 
   private recordTable(push: PushId, run: string, t: TryTable): void {
     const p = this.s.pushes[push];
-    const configs = new Map<string, string[]>();
-    for (const row of t.rows.filter((x) => x.result === "fail")) configs.set(row.test, [...(configs.get(row.test) ?? []), row.config]);
-    const failing = [...configs].sort(([a], [b]) => a.localeCompare(b)).map(([test, c]) => ({ test, configs: [...new Set(c)].sort() }));
+    const byTest = new Map<string, TryRow[]>();
+    for (const row of t.rows.filter((x) => x.result === "fail")) byTest.set(row.test, [...(byTest.get(row.test) ?? []), row]);
+    const failing = [...byTest].sort(([a], [b]) => a.localeCompare(b)).map(([test, rows]) => {
+      const passed = new Set(rows.flatMap((x) => x.passTaskIds ?? [])).size;
+      return {
+        test,
+        configs: [...new Set(rows.map((x) => x.config))].sort(),
+        jobs: new Set(rows.flatMap((x) => x.taskIds)).size,
+        ...(passed ? { passed } : {}),
+        failures: [...new Set(rows.flatMap((x) => x.failures))].slice(0, 3).map((f) => f.slice(0, 300)),
+        ...(rows.every((x) => x.passedOnRerun) ? { intermittent: true as const } : {}),
+      };
+    });
     if (p.failing && JSON.stringify(p.failing) === JSON.stringify(failing)) return;
     this.event(this.ev("try-tests", { push, run, failing }));
   }

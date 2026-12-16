@@ -1906,7 +1906,8 @@ describe("4. investigate and fix", () => {
     assert.ok(started.includes(`try-table:${push}:final`), String(started));
     sc.complete(`try-table:${push}:final`, { output: { rev: "fed", complete: true, pending: 0, configs: [], rows: [{ test: "b/test_b.js", config: "linux/debug", result: "fail", failures: ["x"], taskIds: ["t"] }], unparsed: [] } });
     sc.settle();
-    assert.deepEqual(sc.state().pushes[push].failing, [{ test: "b/test_b.js", configs: ["linux/debug"] }]);
+    // With its message and its jobs, as try.html shows a test.
+    assert.deepEqual(sc.state().pushes[push].failing, [{ test: "b/test_b.js", configs: ["linux/debug"], jobs: 1, failures: ["x"] }]);
     const r = sc.plan(resumed);
     assert.equal(r.agent?.resume, true);
     assert.equal(r.agent?.sessionId, sc.plan("author:i-test-a:initial").agent?.sessionId);
@@ -8442,7 +8443,7 @@ describe("burndown verification", () => {
     sc.settle();
     assert.notEqual(sc.state().step, "done", "its final run is still clustering");
     // Its row says where each test that failed went.
-    assert.deepEqual([sc.state().pushes.unskip.failing, sc.state().pushes.unskip.failingRun], [[{ test: "a/test_a.js", configs: ["linux/opt", "win/opt"] }], "final"]);
+    assert.deepEqual([sc.state().pushes.unskip.failing, sc.state().pushes.unskip.failingRun], [[{ test: "a/test_a.js", configs: ["linux/opt", "win/opt"], jobs: 1, failures: ["boom"] }], "final"]);
     const recorded = sc.events.filter((e) => e.type === "try-tests").length;
     sc.settle();
     assert.equal(sc.events.filter((e) => e.type === "try-tests").length, recorded, "once");
