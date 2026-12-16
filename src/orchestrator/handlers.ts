@@ -291,11 +291,18 @@ export function handleFinished(input: HandlerInput): HandlerResult {
       break;
     }
     case "deps": {
+      const found = new Set<string>();
       for (const d of json<Dep[]>()) {
         const patch = purpose.patches?.[d.patch.slice(0, 12)];
         if (!patch) continue;
         const needs = purpose.patches?.[d.needs.slice(0, 12)] ?? d.needs;
+        found.add(`${patch} ${needs}`);
         ev("dep", { dep: { ...d, patch, needs } });
+      }
+      // What it found replaces the textual deps between these patches: one found on an earlier order no longer holds.
+      const among = new Set(Object.values(purpose.patches ?? {}));
+      for (const pid of among) {
+        for (const d of s.patches[pid]?.deps ?? []) if (d.source === "textual" && among.has(d.needs) && !found.has(`${pid} ${d.needs}`)) ev("dep-removed", { patch: pid, needs: d.needs });
       }
       break;
     }

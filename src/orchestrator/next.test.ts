@@ -27,6 +27,16 @@ const group = (key: string, test: string, message: string, rate = 1) => ({ key, 
 // The key of the latest job whose key starts with prefix (order and reorder keys end with a hash of the order's input).
 const keyOf = (sc: Scenario, prefix: string) => sc.view().jobs.findLast((j) => j.purpose.key.startsWith(prefix))!.purpose.key;
 
+// The textual deps the landing order finds again on the stack (none), then the job ordering it for landing.
+function landingOrderKey(sc: Scenario, which: (j: { end?: unknown; purpose: { key: string } }) => boolean = () => true, last = false): string {
+  for (let k; (k = sc.view().jobs.find((j) => !j.end && /^deps:[^:]+:landing:/.test(j.purpose.key))?.purpose.key); ) {
+    sc.complete(k, { output: [] });
+    sc.settle();
+  }
+  const ord = (j: { end?: unknown; purpose: { key: string } }) => j.purpose.key.startsWith("order-landable:") && which(j);
+  return (last ? sc.view().jobs.findLast(ord) : sc.view().jobs.find(ord))!.purpose.key;
+}
+
 // A try-push request whose initial push has finished.
 function tryPushFinished(): Scenario {
   const sc = new Scenario("try-push", { rev: "abc" });
@@ -4439,7 +4449,7 @@ describe("landing on autoland", () => {
     const touching = settled.find((k) => k.startsWith("autoland-touching:"))!;
     const args = sc.plan(touching).cli!.args;
     assert.deepEqual(args.slice(0, 9), ["touching", "--cwd", config.firefoxRepo, "--base", config.baseRef, "--onto", "origin/autoland", "--revisions", "101,100"]);
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [], landable: ["p-test-b", "p-test-a"] } });
     sc.settle();
     sc.complete(touching, { output: { shas: [sha("9")] } });
@@ -5272,7 +5282,7 @@ describe("10. landing with a patch landed", () => {
     const [d100, d101] = polled("accepted");
     sc.complete("poll:0", { output: [{ ...d100, status: "published" }, d101] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc, (j) => !j.end);
     sc.complete(key, { output: { order: ["p-test-a"], flippedSoftDeps: [], landable: ["p-test-a"] } });
     const rw = sc.settle().find((k) => k.startsWith("rewrite-land:"))!;
     const plan = sc.plan(rw);
@@ -5449,7 +5459,7 @@ describe("10. backouts", () => {
     assert.equal(sc.state().step, "landing");
     // Every patch landed: no stack left to put in landing order.
     sc.settle();
-    const order = keyOf(sc, "order-landable:");
+    const order = landingOrderKey(sc, undefined, true);
     sc.complete(order, { output: { order: [], flippedSoftDeps: [], landable: [], metDeps: [] } });
     assert.ok(!sc.settle().some((k) => k.startsWith("rewrite-land:")));
   });
@@ -7850,7 +7860,7 @@ describe("10. landing", () => {
     sc.settle();
     assert.equal(sc.state().step, "landing");
     assert.deepEqual(sc.state().stacks.root.order, ["p-test-b", "p-test-a"]);
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [{ patch: "p-test-b", needs: "p-test-a", kind: "soft", reason: "shares a helper", source: "agent" }], landable: ["p-test-a"] } });
     sc.add({ type: "needs-user", request: ID, key: "failed:j-old", action: "Conflict while moving landable patches down", detail: "", stack: "root" });
     const [rewrite] = sc.settle();
@@ -7858,7 +7868,7 @@ describe("10. landing", () => {
     assert.ok(sc.plan(rewrite).cli!.args.includes("--fetch"), "on the latest central");
     assert.deepEqual(JSON.parse(sc.plan(rewrite).files![0].content), { [sha("e")]: { revision: "https://phabricator.services.mozilla.com/D100" }, [sha("f")]: { revision: "https://phabricator.services.mozilla.com/D101" } });
     sc.complete(rewrite, { output: { mapping: { [sha("f")]: sha("5"), [sha("e")]: sha("6") } } });
-    const [adapt] = sc.settle().filter((k) => !k.startsWith("autoland-touching:"));
+    const [adapt] = sc.settle().filter((k) => !k.startsWith("autoland-touching:") && !k.startsWith("deps:"));
     assert.ok(!sc.open().includes("failed:j-old"), "an earlier reorder's conflict goes once one goes through");
     assert.equal(sc.plan(adapt).name, "adapt-soft-dep");
     assert.deepEqual(sc.plan(adapt).agent?.vars, { patchA: sha("6"), patchB: sha("5"), reason: "shares a helper" });
@@ -7953,7 +7963,7 @@ describe("10. landing: a dependency outside the stack", () => {
     sc.add({ type: "dep", request: ID, dep });
     sc.complete("poll:0", { output: polled("accepted") });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     assert.deepEqual(sc.plan(key).cli?.args.slice(-4), ["--cwd", `/wt/${ID}-root`, "--base", "origin/main"]);
     sc.complete(key, { output: { order: sc.state().stacks.root.order, flippedSoftDeps: [], landable: sc.state().stacks.root.order, metDeps: [dep] } });
     sc.settle();
@@ -7962,17 +7972,34 @@ describe("10. landing: a dependency outside the stack", () => {
 });
 
 describe("10. landing: one fix's patches", () => {
-  it("each needs the one before it in the stack for the landing order", () => {
+  it("are ordered by the textual deps found on the stack as it is now, which replace those found on an earlier order", () => {
+    const sc = inReview();
+    const [first, second] = sc.state().stacks.root.order;
+    const { deps: _d, review: _r, replyDrafts: _rd, id, ...fields } = sc.state().patches[second];
+    sc.add({ type: "patch", request: ID, patch: id, ...fields, item: sc.state().patches[first].item });
+    // Found on an earlier order: the first needed the second.
+    sc.add({ type: "dep", request: ID, dep: { patch: first, needs: second, kind: "hard", reason: "stale", source: "textual" } });
+    sc.complete("poll:0", { output: polled("accepted") });
+    sc.settle();
+    const deps = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("deps:root:landing:"))!.purpose.key;
+    assert.ok(!sc.view().jobs.some((j) => j.purpose.key.startsWith("order-landable:")), "ordered once they're found");
+    const st = sc.state().stacks.root;
+    assert.deepEqual(sc.plan(deps).cli!.args.slice(1), ["--cwd", st.worktree, "--base", st.base ?? "origin/main"]);
+    const shaOf = (pid: string) => sc.state().patches[pid].sha;
+    sc.complete(deps, { output: [{ patch: shaOf(second), needs: shaOf(first), kind: "hard", reason: "doesn't apply without it", source: "textual" }] });
+    sc.settle();
+    const input = JSON.parse(sc.plan(landingOrderKey(sc)).files![0].content);
+    assert.deepEqual(input.deps.map((d: { patch: string; needs: string }) => [d.patch, d.needs]), [[second, first]]);
+  });
+  it("aren't made to need each other when nothing found says they do", () => {
     const sc = inReview();
     const [first, second] = sc.state().stacks.root.order;
     const { deps: _d, review: _r, replyDrafts: _rd, id, ...fields } = sc.state().patches[second];
     sc.add({ type: "patch", request: ID, patch: id, ...fields, item: sc.state().patches[first].item });
     sc.complete("poll:0", { output: polled("accepted") });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
-    const input = JSON.parse(sc.plan(key).files![0].content);
-    assert.deepEqual(input.deps.filter((d: { patch: string }) => d.patch === second).map((d: { needs: string; kind: string }) => [d.needs, d.kind]), [[first, "hard"]]);
-    assert.ok(!input.deps.some((d: { patch: string }) => d.patch === first));
+    const input = JSON.parse(sc.plan(landingOrderKey(sc)).files![0].content);
+    assert.deepEqual(input.deps, []);
   });
 });
 
@@ -7982,11 +8009,11 @@ describe("10. landing: adapting a soft dependency", () => {
     const [d100, d101] = polled("accepted");
     sc.complete("poll:0", { output: [{ ...d100, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }] }, d101] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [{ patch: "p-test-b", needs: "p-test-a", kind: "soft", reason: "shares a helper", source: "agent" }], landable: ["p-test-a"] } });
-    const [rewrite] = sc.settle();
+    const [rewrite] = sc.settle().filter((k) => !k.startsWith("deps:"));
     sc.complete(rewrite, { output: { mapping: { [sha("f")]: sha("5"), [sha("e")]: sha("6") } } });
-    const [adapt] = sc.settle().filter((k) => !k.startsWith("autoland-touching:"));
+    const [adapt] = sc.settle().filter((k) => !k.startsWith("autoland-touching:") && !k.startsWith("deps:"));
     sc.complete(adapt, { report: { state: "adapted", commits: [sha("4"), sha("5")], summary: "swapped them back", feedback: [] } });
     const [refresh] = sc.settle();
     const [a, b] = ["p-test-a", "p-test-b"].map((pid) => sc.state().patches[pid].title);
@@ -8033,7 +8060,7 @@ describe("10. landing: a landed patch with nothing landable", () => {
     // D101 landed, D100 accepted but can't land (a hard dep on one in review, say).
     sc.complete("poll:0", { output: [d100, { ...d101, status: "published" }] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-b"], flippedSoftDeps: [], landable: [] } });
     const rewrite = sc.settle().find((k) => k.startsWith("rewrite-land:"))!;
     // Rebuilt on central with the landed one at the bottom: the patches above it may build on it.
@@ -8065,7 +8092,7 @@ describe("10. landing: a rewrite while a patch changes", () => {
     const [d100, d101] = polled("accepted");
     sc.complete("poll:0", { output: [{ ...d100, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }] }, d101] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [], landable: ["p-test-a"] } });
     const rewrite = sc.settle().find((k) => k.startsWith("rewrite-land:"))!;
     // The answer, imported while the rewrite runs.
@@ -8083,7 +8110,7 @@ describe("10. landing: the reorg flag", () => {
     const sc = inReview();
     sc.complete("poll:0", { output: polled("accepted") });
     sc.settle();
-    return { sc, key: sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key };
+    return { sc, key: landingOrderKey(sc) };
   };
 
   it("asks for nothing when the landable patches are already at the bottom, and clears an earlier reorg flag; goes on the latest central once, as a patch switched to landable", () => {
@@ -8129,7 +8156,8 @@ describe("10. landing: the reorg flag", () => {
     const { sc, order } = reordered();
     // Something that makes them landable changes (a dep): ordered again, the same order, one more landable.
     sc.add({ type: "dep", request: ID, dep: { patch: order[1], needs: "elsewhere", kind: "hard", reason: "r", source: "agent" } });
-    const key = sc.settle().find((k) => k.startsWith("order-landable:"))!;
+    sc.settle();
+    const key = landingOrderKey(sc, (j) => !j.end);
     sc.complete(key, { output: { order: sc.state().stacks.root.order, flippedSoftDeps: [], landable: [...order] } });
     // Back in Phabricator's order, which lands as it is.
     const back = sc.settle().find((k) => k.startsWith("rewrite-land:"))!;
@@ -8186,7 +8214,7 @@ describe("10. landing: the reorg flag", () => {
     const { sc, order } = reordered();
     const landed = sc.state().patches[order[0]].revision;
     pollAgain(sc, polled("accepted").map((r: { revision: number }) => (r.revision === landed ? { ...r, status: "published" } : { ...r, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }] })));
-    const ord = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const ord = landingOrderKey(sc, (j) => !j.end);
     sc.complete(ord, { output: { order, flippedSoftDeps: [], landable: [] } });
     sc.settle();
     assert.deepEqual(sc.open().filter((k) => k.startsWith("land:")), []);
@@ -8217,7 +8245,7 @@ describe("10. landing: the reorg flag", () => {
     const [d100, d101] = polled("accepted");
     sc.complete("poll:0", { output: [{ ...d100, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }] }, d101] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [], landable: ["p-test-a"] } });
     const [rewrite] = sc.settle();
     sc.complete(rewrite, { output: { mapping: { [sha("f")]: sha("5"), [sha("e")]: sha("6") } } });
@@ -8228,7 +8256,7 @@ describe("10. landing: the reorg flag", () => {
     sc.settle();
     sc.complete("poll:1", { output: polled("accepted") });
     sc.settle();
-    const again = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:") && j.purpose.key !== key)!.purpose.key;
+    const again = landingOrderKey(sc, (j) => j.purpose.key !== key);
     sc.complete(again, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [], landable: ["p-test-b", "p-test-a"] } });
     const [back] = sc.settle();
     assert.equal(back, `rewrite-land:root:${again.split(":").at(-1)}:v6`);
@@ -8246,7 +8274,7 @@ describe("10. landing: the reorg flag", () => {
     const [d100, d101] = polled("accepted");
     sc.complete("poll:0", { output: [{ ...d100, status: "needs-review", reviewers: [{ name: "smaug", status: "pending" }] }, d101] });
     sc.settle();
-    const key = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:"))!.purpose.key;
+    const key = landingOrderKey(sc);
     sc.complete(key, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [], landable: ["p-test-a"] } });
     const [rewrite] = sc.settle();
     sc.complete(rewrite, { exitCode: 1, error: "a cherry-pick is in progress" });
@@ -8259,7 +8287,7 @@ describe("10. landing: the reorg flag", () => {
     sc.settle();
     sc.complete("poll:1", { output: polled("accepted") });
     sc.settle();
-    const again = sc.view().jobs.find((j) => j.purpose.key.startsWith("order-landable:") && j.purpose.key !== key)!.purpose.key;
+    const again = landingOrderKey(sc, (j) => j.purpose.key !== key);
     sc.complete(again, { output: { order: ["p-test-a", "p-test-b"], flippedSoftDeps: [], landable: ["p-test-a", "p-test-b"] } });
     // Accepted on Phabricator in its order: the stack keeps that order, on the latest central (D100 switched to
     // landable), and the failure asks nothing.
@@ -8275,7 +8303,7 @@ describe("10. landing: the reorg flag", () => {
     const { id, ...rest } = sc.state().stacks.root;
     sc.add({ type: "stack", request: ID, stack: id, ...rest, order: ["p-test-a", "p-test-b"] });
     sc.complete(key, { output: { order: ["p-test-b", "p-test-a"], flippedSoftDeps: [], landable: ["p-test-b"] } });
-    const [rewrite] = sc.settle();
+    const [rewrite] = sc.settle().filter((k) => !k.startsWith("deps:"));
     assert.match(rewrite, /^rewrite-land:root:/);
     sc.complete(rewrite, { output: { mapping: {} } });
     sc.settle();

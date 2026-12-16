@@ -2955,14 +2955,6 @@ class Planner {
 
   // A fix's patches in the stack (ps, in its order) are each built on the one before it: Lando lands one with those under
   // it, and the stack can't move one below the one before it. Each needs the one before it (hard), for the landing order.
-  private fixChain(ps: PatchView[]): Dep[] {
-    return ps.flatMap((p, k) => {
-      const before = p.item === undefined ? undefined : ps.slice(0, k).findLast((x) => x.item === p.item);
-      // One a dep of its own says goes after it (written for another order): that dep decides.
-      return before && !before.deps.some((d) => d.needs === p.id) ? [{ patch: p.id, needs: before.id, kind: "hard" as const, reason: "built on it, the patch before it of its fix in the stack", source: "agent" as const }] : [];
-    });
-  }
-
   // Its authors' commits not applying on the new base together (each item's built on its own worktree, not on the
   // stack's resolutions of their conflicts): the stack's own commits, each conflict with the base going to
   // resolve-conflict, and the rewrite made again until one goes through. true once it has.
@@ -5847,9 +5839,16 @@ class Planner {
       // landed).
       // Its hard deps too: one removed (met) lets its patch land.
       // submitted-v1: those not on Phabricator yet above those that are.
-      // chain-v1: a fix's patch needs the one before it.
-      const h = shortHash([...ps.map((p) => `${p.id}:${JSON.stringify(landingState(this.s, p))}:${p.revision !== undefined}:${p.deps.filter((d) => d.kind === "hard").map((d) => d.needs).join(",")}`).sort(), "fixes-v1", "met-v1", "submitted-v1", "chain-v1", ...this.fixChain(ps).map((d) => `${d.patch}<${d.needs}`)]) + this.stepEpoch("landing");
+      // Its textual deps found again on the stack as it is now: patches added or rewritten since its assembly (an item's
+      // new commit under its patches already in the stack) have none yet, and those found on an earlier order are stale.
+      const deps = this.want(`deps:${st.id}:landing:${shortHash(ps.map((p) => p.sha))}`, () =>
+        this.cli("deps", "stack.ts", ["deps", "--cwd", st.worktree, "--base", st.base ?? this.config.baseRef], { cwd: st.worktree, purpose: { stack: st.id, patches: Object.fromEntries(ps.map((p) => [p.sha.slice(0, 12), p.id])) } }),
+      );
+      const h = shortHash([...ps.map((p) => `${p.id}:${JSON.stringify(landingState(this.s, p))}:${p.revision !== undefined}:${p.deps.filter((d) => d.kind === "hard").map((d) => d.needs).join(",")}`).sort(), "fixes-v1", "met-v1", "submitted-v1"]) + this.stepEpoch("landing");
       const file = dataPath(this.config, this.s.id, `landable-${st.id}-${h}.json`);
+      // Ordered once they're found; an order made already goes on meanwhile (a rewrite since gave the stack new shas):
+      // deps found otherwise change h.
+      if (!deps && !this.view.byKey.has(`order-landable:${st.id}:${h}`)) continue;
       const ord = this.want(`order-landable:${st.id}:${h}`, () =>
         this.cli("order", "stack.ts", ["order", file, "--cwd", st.worktree, "--base", st.base ?? this.config.baseRef], {
           purpose: { stack: st.id },
@@ -5859,7 +5858,7 @@ class Planner {
               content:
                 JSON.stringify({
                   patches: ps.map((p) => ({ id: p.id, effort: p.effort, value: this.s.items[p.item ?? ""]?.group.ratePerWeek, testOnly: p.testOnly, ...(p.item ? { fix: p.item } : {}), ...(p.revision !== undefined ? { submitted: true } : {}), ...landingState(this.s, p) })),
-                  deps: [...ps.flatMap((p) => p.deps), ...this.fixChain(ps)],
+                  deps: ps.flatMap((p) => p.deps),
                   previous: st.order,
                 }) + "\n",
             },
