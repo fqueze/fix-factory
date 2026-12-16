@@ -2809,6 +2809,19 @@ describe("4b. try repro", () => {
     assert.deepEqual(sc.plan(tb).cli?.args.slice(-4), ["--base", `${ID}-root`, "--leave-conflict", sha("d")]);
   });
 
+  it("a request whose only work item waits for a try repro plans a push of their own on central, without asking: no stack will carry its DEBUG commit", () => {
+    const sc = workList([{ ...group("ka", "a/test_a.js", "boom"), taskIds: [] }]);
+    investigating(sc, "i-test-a");
+    sc.complete("author:i-test-a:initial", { report: fixed([sha("d")], { state: "needs a try repro", summary: "a forced GC after each registration", profiles: [{ profile: "profile_test_a.js.json.gz", finding: "no marker" }], profileGap: "which listener was collected; a DEBUG log of each" }) });
+    sc.settle();
+    assert.equal(sc.state().step, "investigate and fix");
+    assert.ok(!sc.state().needsUser.some((n) => n.key === "repro-only"));
+    sc.complete("wt:debug", { output: { name: `${ID}-debug`, path: `/wt/${ID}-debug`, branch: `${ID}-debug` } });
+    sc.settle();
+    const tb = keyOf(sc, "try-branch:debug:");
+    assert.deepEqual(sc.plan(tb).cli?.args.slice(-4), ["--base", config.baseRef, "--leave-conflict", sha("d")]);
+  });
+
   it("Push now plans a push of their own on central when the failure was seen on central's code (test-verify)", () => {
     const sc = waitingStack();
     sc.add({ type: "try-job-failed", request: ID, push: "verifypath", taskId: "T1", jobName: "test-verify", platform: "linux", result: "testfailed" });

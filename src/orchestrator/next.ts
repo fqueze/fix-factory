@@ -3056,21 +3056,16 @@ class Planner {
     }
     for (const info of this.stackInfos.values()) this.buildStack(info);
     const items = Object.values(this.s.items);
-    // Those going to try in a push of their own don't ask.
-    const unpushed = this.debugGroups().filter((g) => g.item.id !== ANNOTATIONS_ITEM);
-    if (!unpushed.length || items.some((i) => WITH_PATCHES.includes(i.state))) this.clear("repro-only");
+    // Asked before DEBUG commits with no stack to carry them went to try in a push of their own (debugPushes).
+    this.clear("repro-only");
     if (this.s.step === "investigate and fix" && this.newItems.size === 0 && items.every((i) => SETTLED.includes(i.state))) {
-      const repro = items.filter((i) => i.state === "waiting for a try repro");
-      if (items.every((i) => !WITH_PATCHES.includes(i.state)) && repro.length) {
-        // DEBUG commits go to try on top of the stack: without one, nothing carries them but a push of their own.
-        if (unpushed.length) this.raise("repro-only", { action: "Only DEBUG commits are left, and no stack to push them with", detail: `${unpushed.map((g) => groupShortName(g.item.group)).join(", ")}: Push now on their rows pushes them on their own, or close these items.` });
-      } else if (items.every((i) => !WITH_PATCHES.includes(i.state))) {
+      // Those waiting for a try repro with no stack to carry their DEBUG commits get a push of their own (debugPushes).
+      if (items.some((i) => WITH_PATCHES.includes(i.state))) this.setStep("stack");
+      else if (!items.some((i) => i.state === "waiting for a try repro")) {
         // The items you accepted from its plan are made later in this pass (askedItems): none of them ended yet.
         if (this.workListPending || this.asksYou() || this.planPending() || this.unmadeItems().length) return;
         this.note("Every item ended without a patch.");
         this.setStep("done");
-      } else {
-        this.setStep("stack");
       }
     }
     if (this.s.step === "stack" && this.stackInfos.size > 0 && [...this.stackInfos.values()].every((i) => i.ready)) this.setStep("verify on try");
@@ -3871,6 +3866,14 @@ class Planner {
   // to carry them (the stack was verified), or when you ask (push-debug). On top of what their failures were seen on
   // (failureOrigin): the stack, the request's try push's commits, the skip-if removals, or central. Planned like the
   // stack's pushes, approved by you; one at a time.
+  // Every item settled, none with a patch, some waiting for a try repro, and no more items to come: no stack will
+  // carry their DEBUG commits to try.
+  private noStackComing(): boolean {
+    const items = Object.values(this.s.items);
+    if (this.s.step !== "investigate and fix" || this.newItems.size || this.workListPending || this.planPending() || this.unmadeItems().length) return false;
+    return items.every((i) => SETTLED.includes(i.state) && !WITH_PATCHES.includes(i.state)) && items.some((i) => i.state === "waiting for a try repro");
+  }
+
   private debugPushes(): void {
     if (this.s.step === "done") return;
     // Those planned go on: their dry runs, your revisions.
@@ -3883,7 +3886,7 @@ class Planner {
     const asked = this.s.debugPushAsked;
     const groups = this.reproGroups().filter((g) => !this.ownPlan(g) || g.item.id === asked?.item);
     const ask = asked && groups.some((g) => g.item.id === asked.item && g.since <= Date.parse(asked.t)) && !this.view.jobs.some((j) => DEBUG_PLAN.test(j.purpose.key) && j.startedAt >= Date.parse(asked.t));
-    const these = ask ? groups : at(this.s.step) > at("verify on try") ? groups.filter((g) => !this.reproPushes(g).some(({ p }) => !p.withdrawn && p.declined !== "discarded")) : [];
+    const these = ask ? groups : at(this.s.step) > at("verify on try") || this.noStackComing() ? groups.filter((g) => !this.reproPushes(g).some(({ p }) => !p.withdrawn && p.declined !== "discarded")) : [];
     if (!these.length || pendingDebugPush(this.s, this.view)) return;
     const st = this.liveStacks()[0];
     // A push of the stack you asked for, not made yet, carries them (its try branch has them): not one of their own as

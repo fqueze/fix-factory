@@ -53,7 +53,7 @@ A tick runs on any change to `commands.jsonl` or a job file, and at least every 
   push, planned like the others and approved by you. Once every push that carried them has finished (also after the stack was verified), each author is resumed with their results.
   - **A push of their own** (`debug-<h>-<n>`, planned by plan-try-pushes as `plan:debug:<h>`, approved by you): every
     waiting item's DEBUG commits in one push, when no push of the stack is coming to carry them (the request is past
-    "verify on try"), or when you click Push now on a waiting item's row (`push-debug`). On top of what the failure was
+    "verify on try", or no item has a patch nor will: no stack comes), or when you click Push now on a waiting item's row (`push-debug`). On top of what the failure was
     seen on (its task ids' pushes): the stack's branch for the stack's own pushes; the commits of the try push a
     try-push request was made from (imported with `import-push`, or the request's `tryWith` import); for a burndown's
     un-skip push, the stack (or central) with the skip-if removals; else central (its history, test-verify on
