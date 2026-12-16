@@ -757,7 +757,7 @@ export interface PlanTryPushesReport {
 export type TriageVerdict = "fixed" | "still failing" | "broken by patch" | "pre-existing" | "infra";
 
 export interface TriageTryReport {
-  cells: { test?: string; config?: string; taskId?: string; verdict: TriageVerdict; patch?: string; evidence: string }[];
+  cells: { test?: string; config?: string; taskId?: string; verdict: TriageVerdict; patch?: string; cause?: string; evidence: string }[];
   feedback: Feedback[];
 }
 

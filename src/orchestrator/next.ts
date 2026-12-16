@@ -1993,6 +1993,8 @@ class Planner {
     const tests = this.knownTests();
     const ours = (test: string) => this.s.kind === "burndown" && this.s.folder !== undefined && test.startsWith(`${this.s.folder}/`);
     const centralToo = (test: string) => ours(test) || (this.s.kind !== "burndown" && this.s.config.fixCentralFailures === true);
+    // Tests failing in the same code (its cause) make one work item: one fix, rather than one per test, each its own.
+    const groups = new Map<string, FailureGroup>();
     for (const c of report.cells) {
       if (!(c.verdict === "still failing" || (c.verdict === "pre-existing" && c.test && centralToo(c.test))) || c.patch || !c.test || tests.has(c.test)) continue;
       if (onlyOurs && !ours(c.test)) continue;
@@ -2002,8 +2004,16 @@ class Planner {
         continue;
       }
       if (this.elsewhere(c.test)) continue;
-      this.createItem({ message: c.evidence.slice(0, 300), tests: [c.test], configs: c.config ? [c.config] : [], ...(c.taskId ? { taskIds: [c.taskId] } : {}) });
+      const key = c.cause?.trim() ? `cause:${c.cause.trim()}` : `test:${c.test}`;
+      const g = groups.get(key);
+      if (!g) groups.set(key, { message: c.evidence.slice(0, 300), tests: [c.test], configs: c.config ? [c.config] : [], ...(c.taskId ? { taskIds: [c.taskId] } : {}) });
+      else {
+        g.tests.push(c.test);
+        if (c.config && !g.configs.includes(c.config)) g.configs.push(c.config);
+        if (c.taskId) g.taskIds = [...(g.taskIds ?? []), c.taskId];
+      }
     }
+    for (const g of groups.values()) this.createItem(g);
   }
 
   // -------------------------------------------------------------------------

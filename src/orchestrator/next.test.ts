@@ -988,6 +988,30 @@ describe("3. work list", () => {
     assert.equal(sc.state().step, "investigate and fix");
   });
 
+  it("tests triage finds failing in the same code (its cause) make one work item", () => {
+    const sc = tryPushFinished();
+    sc.step();
+    sc.complete("try-table:initial:final", { output: table([], [{ taskId: "T9", retryId: 0, jobName: "j", config: "c", result: "busted", reason: "crash" }]) });
+    sc.complete("collect:initial:final", { output: [] });
+    sc.step();
+    const cause = "devtools/server/actors/descriptors/webextension.js#createFallbackDocument";
+    sc.complete("triage:initial:final", {
+      report: {
+        cells: [
+          { test: "c/browser_a.js", config: "linux", verdict: "still failing", cause, evidence: "timed out" },
+          { test: "c/browser_b.js", config: "mac", verdict: "still failing", cause: `${cause} `, evidence: "timed out" },
+          { test: "c/browser_c.js", config: "linux", verdict: "still failing", evidence: "timed out" },
+        ],
+        feedback: [],
+      },
+    });
+    sc.step();
+    const items = sc.state().items;
+    assert.deepEqual(Object.keys(items).sort(), ["i-browser-a", "i-browser-c"]);
+    assert.deepEqual(items["i-browser-a"].group.tests, ["c/browser_a.js", "c/browser_b.js"]);
+    assert.deepEqual(items["i-browser-a"].group.configs, ["linux", "mac"]);
+  });
+
   it("ends the request when there's nothing to fix", () => {
     const sc = tryPushFinished();
     sc.step();

@@ -30,6 +30,10 @@
             "type": "string",
             "description": "For \"broken by patch\": the id of the patch that broke it, as given in the table file."
           },
+          "cause": {
+            "type": "string",
+            "description": "For a cell still failing or pre-existing with no patch: the code outside the test it fails in, as path#function; the same text for every cell failing there."
+          },
           "evidence": {
             "type": "string",
             "description": "The log line the verdict rests on."
