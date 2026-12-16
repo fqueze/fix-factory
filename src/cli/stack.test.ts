@@ -159,6 +159,22 @@ test("rewrite reuses unchanged commits and reports context changes as diff chang
   assert.equal(await repo.git(["show", "work:a.txt"]), lines(20, { 5: "X", 8: "Y" }));
 });
 
+test("rewrite --keep-base edits messages on the commit the branch forked from, not on base's moved tip", async (t) => {
+  const repo = await makeRepo();
+  t.after(() => repo.cleanup());
+  const fork = await repo.commit({ "a.txt": lines(20) }, "base");
+  await repo.git(["checkout", "-q", "-b", "work"]);
+  const X = await repo.commit({ "a.txt": lines(20, { 5: "X" }) }, "Bug XXXXXXX - X, r=a.");
+  // main moves on with a change X conflicts with.
+  await repo.git(["checkout", "-q", "main"]);
+  await repo.commit({ "a.txt": lines(20, { 5: "M" }) }, "Bug 9 - M, r=a.");
+  await repo.git(["checkout", "-q", "work"]);
+  const r = await rewrite(repo.dir, { base: "main", keepBase: true, order: [X], edits: { [X]: { bug: 123 } } });
+  assert.equal(r.conflict, undefined);
+  assert.equal((await repo.git(["log", "-1", "--format=%s", "work"])).trim(), "Bug 123 - X, r=a.");
+  assert.equal((await repo.git(["rev-parse", "work~1"])).trim(), fork);
+});
+
 test("rewrite leaves out a landed commit whose revision main has, though landing reformatted it", async (t) => {
   const repo = await makeRepo();
   t.after(() => repo.cleanup());

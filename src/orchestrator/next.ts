@@ -3387,10 +3387,10 @@ class Planner {
       const commits = read ? this.out<ImportedCommit[]>(read) : [];
       const lacking = stack.order.filter((pid) => this.s.patches[pid]?.revision !== undefined && commits.some((c) => c.sha === this.s.patches[pid].sha && c.revision === undefined));
       if (Object.keys(edits).length === 0 && lacking.length === 0) continue;
-      const key = `rewrite-bugs:${stack.id}:${shortHash([...Object.entries(edits).map(([k, v]) => `${k}=${v}:${this.s.patches[k].sha}`), ...lacking.map((k) => `${k}:${this.s.patches[k].sha}`)])}`;
+      const key = `rewrite-bugs:${stack.id}:${shortHash(["kept-base", ...Object.entries(edits).map(([k, v]) => `${k}=${v}:${this.s.patches[k].sha}`), ...lacking.map((k) => `${k}:${this.s.patches[k].sha}`)])}`;
       const e = this.rewriteEdits(`${stack.id}-${shortHash([key])}`, stack.order.map((pid) => this.s.patches[pid]), Object.fromEntries(Object.entries(edits).map(([pid, bug]) => [this.s.patches[pid].sha, { bug }])));
       this.want(key, () =>
-        this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", stack.worktree, "--base", stack.base ?? this.config.baseRef, "--branch", stack.branch, "--order", stack.order.map((pid) => this.s.patches[pid].sha).join(","), ...e.args], {
+        this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", stack.worktree, "--base", stack.base ?? this.config.baseRef, "--keep-base", "--branch", stack.branch, "--order", stack.order.map((pid) => this.s.patches[pid].sha).join(","), ...e.args], {
           cwd: stack.worktree,
           purpose: { stack: stack.id, edits, patches: Object.fromEntries(stack.order.map((pid) => [this.s.patches[pid].sha.slice(0, 12), pid])) },
           files: e.files,
@@ -4968,7 +4968,7 @@ class Planner {
       );
       const e = this.rewriteEdits(`reviewers-${st.id}-${contentKey}`, patches, edits);
       this.want(`rewrite-reviewers:${st.id}:${contentKey}`, () =>
-        this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", st.worktree, "--base", st.base ?? this.config.baseRef, "--branch", st.branch, "--order", patches.map((p) => p.sha).join(","), ...e.args], {
+        this.cli("rewrite", "stack.ts", ["rewrite", "--cwd", st.worktree, "--base", st.base ?? this.config.baseRef, "--keep-base", "--branch", st.branch, "--order", patches.map((p) => p.sha).join(","), ...e.args], {
           cwd: st.worktree,
           purpose: { stack: st.id, reason: `r=${[...new Set(suggested.values())].join(", ")}`, titles, patches: Object.fromEntries(patches.map((p) => [p.sha.slice(0, 12), p.id])) },
           files: e.files,

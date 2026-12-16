@@ -22,6 +22,7 @@
 // rewrite --base <ref> --order <sha>[,<sha>...] [<sha>...] [--edits <edits.json>] [--branch <name>] [--leave-conflict] [--fetch]
 //         [--landed <sha>[,<sha>...]]
 //   --fetch: a remote-tracking base (origin/main) is fetched first.
+//   --keep-base: rebuilt on the commit the branch forked from base, not on base's tip (message edits).
 //   --landed: commits that landed; one whose revision base got since the branch was built is left out, in `empty`.
 //   edits: {"<sha>": {bug?: number, message?: string, diff?: string}}
 //   → {branch, head, backup?, shas, mapping: {old: new}, dropped, empty, diffChanged: [old sha],
@@ -137,6 +138,7 @@ const subcommands: Record<string, Subcommand> = {
       branch: typeof values.branch === "string" ? values.branch : undefined,
       leaveConflict: !!values["leave-conflict"],
       landed: typeof values.landed === "string" ? values.landed.split(",").filter(Boolean) : undefined,
+      keepBase: !!values["keep-base"],
     });
   },
   interdiff: async (pos, values) => {
@@ -214,6 +216,7 @@ if (import.meta.main) {
     "leave-conflict": { type: "boolean" },
     "as-sent": { type: "boolean" },
     fetch: { type: "boolean" },
+    "keep-base": { type: "boolean" },
     landed: { type: "string" },
   });
 }

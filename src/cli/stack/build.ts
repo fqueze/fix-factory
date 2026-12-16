@@ -157,7 +157,7 @@ async function refuseLosingRevisions(cwd: string, dropped: string[], items: Chai
 // run rewrite again with the branch's commits plus `remaining`: the unchanged prefix is reused.
 export async function rewrite(
   cwd: string,
-  opts: { base: string; order: string[]; edits?: Record<string, MessageEdit>; branch?: string; leaveConflict?: boolean; landed?: string[] },
+  opts: { base: string; order: string[]; edits?: Record<string, MessageEdit>; branch?: string; leaveConflict?: boolean; landed?: string[]; keepBase?: boolean },
 ): Promise<RewriteResult> {
   await assertClean(cwd);
   const branch = opts.branch ?? (await currentBranch(cwd));
@@ -165,7 +165,8 @@ export async function rewrite(
     throw new Error(`HEAD is detached in ${cwd}; pass --branch`);
   }
   const oldHead = await revParse(cwd, branch);
-  const base = await revParse(cwd, opts.base);
+  // keepBase: on the commit the branch forked from, not base's tip: a message edit doesn't rebase the stack.
+  const base = opts.keepBase ? (await git(cwd, ["merge-base", opts.base, oldHead])).trim() : await revParse(cwd, opts.base);
   const before = await revList(cwd, [`${base}..${oldHead}`]);
   const edits = new Map<string, MessageEdit>();
   for (const [ref, edit] of Object.entries(opts.edits ?? {})) {
