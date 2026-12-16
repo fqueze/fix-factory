@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { freeDiskGB as diskFree } from "../lib/disk.ts";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
@@ -186,15 +186,55 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   });
 
   // Worktrees share the main checkout's objects: a removed worktree's commits are still there. Commits never change.
+  // Read after the render that asked, all of them in one git run that doesn't hold up the pages (a restart has none
+  // yet, and a page has hundreds of patches): their rows show them from the next render on.
   const diffStats = new Map<string, { added: number; removed: number } | undefined>();
+  const statsWanted = new Set<string>();
   function diffStat(p: PatchView): { added: number; removed: number } | undefined {
-    if (!diffStats.has(p.sha)) {
-      const out = spawnSync("git", ["show", "--numstat", "--format=", p.sha], { cwd: opts.config.firefoxRepo, encoding: "utf8" });
-      // Binary files count "-" lines.
-      const rows = out.status === 0 ? out.stdout.split("\n").filter(Boolean).map((l) => l.split("\t").map(Number)) : undefined;
-      diffStats.set(p.sha, rows && { added: rows.reduce((n, [a]) => n + (a || 0), 0), removed: rows.reduce((n, [, d]) => n + (d || 0), 0) });
+    if (!diffStats.has(p.sha) && !statsWanted.has(p.sha)) {
+      if (!statsWanted.size) setImmediate(readDiffStats);
+      statsWanted.add(p.sha);
     }
     return diffStats.get(p.sha);
+  }
+  function readDiffStats(): void {
+    const shas = [...statsWanted];
+    const done = (stats: Map<string, { added: number; removed: number } | undefined>) => {
+      for (const sha of shas) {
+        // One asked for by a short sha: found under its own.
+        diffStats.set(sha, stats.get(sha) ?? [...stats].find(([k]) => k.startsWith(sha))?.[1]);
+        statsWanted.delete(sha);
+      }
+    };
+    execFile("git", ["show", "--numstat", "--format=%H", ...shas], { cwd: opts.config.firefoxRepo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+      // One commit gone (its sha mistyped in a report) fails them all: each alone then.
+      if (error && shas.length > 1) {
+        let left = shas.length;
+        const each = new Map<string, { added: number; removed: number } | undefined>();
+        for (const sha of shas) {
+          execFile("git", ["show", "--numstat", "--format=%H", sha], { cwd: opts.config.firefoxRepo, encoding: "utf8" }, (e, out) => {
+            if (!e) for (const [k, v] of numstats(out)) each.set(k, v);
+            if (--left === 0) done(each);
+          });
+        }
+        return;
+      }
+      done(error ? new Map() : numstats(stdout));
+    });
+  }
+  // "<sha>", a blank line, then a row per file: added, removed (binary files count "-").
+  function numstats(out: string): Map<string, { added: number; removed: number }> {
+    const stats = new Map<string, { added: number; removed: number }>();
+    let cur: { added: number; removed: number } | undefined;
+    for (const line of out.split("\n")) {
+      if (/^[0-9a-f]{40}$/.test(line)) stats.set(line, (cur = { added: 0, removed: 0 }));
+      else if (cur && line) {
+        const [a, d] = line.split("\t").map(Number);
+        cur.added += a || 0;
+        cur.removed += d || 0;
+      }
+    }
+    return stats;
   }
 
   function commitDiff(sha: string): string | undefined {

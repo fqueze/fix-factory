@@ -169,9 +169,22 @@ function askedPush(r: RequestState): Html | null {
 }
 
 // A section open unless you folded it, clicking its heading (client.js): that fold remembered as an open one is.
-// Lookups every push row makes for each of its tests, built once per render of a request (a request has thousands of
-// jobs): its author runs by push and item, the items sent each push's failures, its items by test.
-let renderIndexes: { tryRuns?: Map<string, JobView>; routed?: Map<string, Set<ItemId>>; items?: Map<string, ItemView[]> } = {};
+// Lookups each push row makes for each of its tests, or each patch row, built once per render of a request (a request
+// has thousands of jobs): its author runs by push and item, the items sent each push's failures, its items by test, the
+// effort estimate of each patch.
+// Those of the request being rendered: built anew for another.
+interface RenderIndexes {
+  r?: RequestState;
+  tryRuns?: Map<string, JobView>;
+  routed?: Map<string, Set<ItemId>>;
+  items?: Map<string, ItemView[]>;
+  effort?: Map<PatchId, JobView>;
+}
+let renderIndexes: RenderIndexes = {};
+function indexes(r: RequestState): RenderIndexes {
+  if (renderIndexes.r !== r) renderIndexes = { r };
+  return renderIndexes;
+}
 
 function foldSection(r: RequestState, ctx: RenderContext, name: string, cls: string, head: Html, body: () => Html): Html {
   const folded = ctx.openFolds?.get(r.id)?.has(`${name}-folded`) ?? false;
@@ -206,7 +219,7 @@ function reopen(body: Html, folds: Set<string> | undefined): Html {
 }
 
 export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
-  renderIndexes = {};
+  renderIndexes = { r };
   const back = requestUrl(r.id);
   const stacks = liveStacks(r);
   const stacked = new Set(Object.values(r.stacks).flatMap((s) => s.order));
@@ -1402,7 +1415,12 @@ function reviewText(p: PatchView): Html {
 
 // On the row's first line, shown on hover: its review effort (why, in its title), its size, and its Close.
 function hoverInfo(r: RequestState, p: PatchView, item: ItemView | undefined, ctx: RenderContext): Html | null {
-  const why = Object.values(r.jobs).findLast((j) => j.purpose?.what === "effort" && j.purpose.patch === p.id)?.outcome;
+  const ix = indexes(r);
+  if (!ix.effort) {
+    ix.effort = new Map();
+    for (const j of Object.values(r.jobs)) if (j.purpose?.what === "effort" && j.purpose.patch !== undefined) ix.effort.set(j.purpose.patch, j);
+  }
+  const why = ix.effort.get(p.id)?.outcome;
   const stat = ctx.diffStat?.(p);
   const parts = [
     p.effort === undefined ? null : html`<span${why ? html` title="${why}"` : null}>review effort ${p.effort}/5</span>`,
@@ -1840,9 +1858,9 @@ function pushJobs(p: PushView): Html {
 
 // The authors its failures were sent to (those in tests their patches change or fix).
 function routedTo(r: RequestState, p: PushView): ItemView[] {
-  let byPush = renderIndexes.routed;
+  let byPush = indexes(r).routed;
   if (!byPush) {
-    byPush = renderIndexes.routed = new Map();
+    byPush = indexes(r).routed = new Map();
     for (const j of Object.values(r.jobs)) {
       const m = j.purpose?.reason === "try" && j.item !== undefined ? /:try:([^:]+)(:final)?$/.exec(j.purpose.key) : null;
       if (m) byPush.set(m[1], (byPush.get(m[1]) ?? new Set()).add(j.item!));
@@ -1909,9 +1927,9 @@ function leftTo(r: RequestState, test: string, item: ItemView | undefined, ctx: 
 
 // A test's latest work item, not one merged into another (closed as left as-is): the one it was merged into.
 function itemOfTest(r: RequestState, test: string): ItemView | undefined {
-  let byTest = renderIndexes.items;
+  let byTest = indexes(r).items;
   if (!byTest) {
-    byTest = renderIndexes.items = new Map();
+    byTest = indexes(r).items = new Map();
     for (const i of Object.values(r.items)) for (const k of new Set(i.group.tests.map(testKey))) byTest.set(k, [...(byTest.get(k) ?? []), i]);
   }
   const all = byTest.get(testKey(test)) ?? [];
@@ -2175,9 +2193,9 @@ function authorAnswer(r: RequestState, p: PushView, item: ItemView): Html | null
 
 // An item's author's latest run about a push's failures ("author:<item>:try:<push>[:…]").
 function tryRunOf(r: RequestState, push: string, item: ItemId): JobView | undefined {
-  let runs = renderIndexes.tryRuns;
+  let runs = indexes(r).tryRuns;
   if (!runs) {
-    runs = renderIndexes.tryRuns = new Map();
+    runs = indexes(r).tryRuns = new Map();
     for (const j of Object.values(r.jobs)) {
       const at = j.purpose?.reason === "try" && j.item !== undefined ? j.purpose.key.indexOf(":try:") : -1;
       if (at >= 0) runs.set(`${j.purpose!.key.slice(at + 5).split(":")[0]} ${j.item}`, j);
