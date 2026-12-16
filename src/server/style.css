@@ -763,7 +763,8 @@ ul.changes li:not(.more) > details.fold > summary::before { display: inline-bloc
 
 /* A try push's results, as try.html shows them: one table row a test, under what the factory did with it. */
 .tally { margin: 2px 0 4px; }
-.held { margin: 4px 0; }
+.held { margin: 2px 0 8px; padding-left: 18px; }
+.held li { margin: 1px 0; }
 table.fails { width: 100%; margin: 2px 0 8px; border-collapse: collapse; table-layout: fixed; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; }
 table.fails td { padding: 3px 6px; vertical-align: top; border-top: 1px solid var(--border); font-size: 12px; }
 table.fails tr:first-child td { border-top: none; }
@@ -822,3 +823,4 @@ a.job:hover { text-decoration: underline; }
   .job.running { color: #a0a0a0; }
   .job.pending, .job.unknown { color: #666666; }
 }
+.held li.clamp1 { display: list-item; }

@@ -1992,7 +1992,7 @@ function pushAnalysis(r: RequestState, p: PushView, ctx: RenderContext): Html | 
     ? html`<div class="sub tally">${plural(failed.length, "test")} failed${p.result === undefined ? " so far" : null}${some ? `: ${failed.length - some} in every run, ${some} in some` : null}${rerun ? `; ${rerun} more failed, then passed when rerun in their job` : null}</div>`
     : null;
   const held = d.held.length
-    ? html`<div class="held">Fixes that held, their tests didn't fail: ${join(d.held.map(({ item, pids }) => fixLink(item, pids)), ", ")}</div>`
+    ? html`<h5 class="verdict">Fixes that held, their tests didn't fail <span class="count">${plural(d.held.length, "fix", "fixes")}</span></h5><ul class="held">${firstOf(5, d.held.map(({ item, pids }) => html`<li class="clamp1">${item.group.tests.map((t) => basename(t)).join(", ")} · ${fixLink(item, pids)}</li>`), `held-${p.id}`)}</ul>`
     : null;
   const sections = BUCKETS.map(([bucket, title]) => {
     const these = d.tests.filter((t) => t.decision.bucket === bucket);

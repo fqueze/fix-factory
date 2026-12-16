@@ -2365,7 +2365,8 @@ describe("a push of the stack", () => {
     r.needsUser.push({ key: "approve-push:y", action: "a", detail: "d", push: "y", since: "2026-10-15T08:00:00.000Z" });
     const row = rowOf(renderRequest(r, { ...ctx, pushCommits: (_r, p) => commits[p.id] }, true).value, "push-x");
     assert.match(/<span class="state">(.*?)<\/span>/.exec(row)![1], / · 2 fixes held, 1 fix failed · 5 tests: 2 worked on, 2 ignored, 1 not decided$/);
-    assert.match(row, /<div class="held">Fixes that held, their tests didn't fail: <a href="#patch-p-sponsored">[^]*?<a href="#patch-p-glean">/);
+    // A line each: its tests, then its fix.
+    assert.match(row, /<h5 class="verdict">Fixes that held, their tests didn't fail <span class="count">2 fixes<\/span><\/h5><ul class="held"><li class="clamp1">browser_topsites_sponsored\.js · <a href="#patch-p-sponsored">[^]*?<\/li><li class="clamp1">browser_trainhop\.js · <a href="#patch-p-glean">/);
     const panel = r.patches["p-panel"].title.replace(/^Bug \d+ - /, "");
     assert.deepEqual(decisionsOf(row), [
       `Worked on: its fix in this push failed: ${panel} · waiting for review: browser_panel_list.js`,
