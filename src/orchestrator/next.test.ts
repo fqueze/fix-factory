@@ -2485,6 +2485,36 @@ describe("4b. try repro", () => {
     assert.equal(sc.of("job-started").filter((e) => e.purpose?.key === ownKey).length, 2);
   });
 
+  it("a conflict resolve-conflict found already fixed, the stack changed before the rule that made it acts on that, is aborted", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("needs-review", [], "pending") });
+    sc.settle();
+    const own = sc.state().stacks.root.order.map((pid) => sc.state().patches[pid].sha);
+    sc.add({ type: "config-set", request: ID, config: { ...sc.state().config, baseCommits: [sha("c")] } });
+    const base = sc.settle().find((k) => k.startsWith("base:"))!;
+    sc.complete(base, { output: { branch: `${ID}-base`, onto: sha("1"), shas: [sha("c")], head: sha("c") } });
+    const authors = `rebase-stack:root:${ID}-base`;
+    sc.settle();
+    sc.complete(authors, { output: { mapping: {}, conflict: { sha: sha("e"), files: ["a/x.js"] }, conflictLeft: false } });
+    const ownKey = `${authors}:own`;
+    sc.settle();
+    const left = sc.complete(ownKey, { output: { mapping: {}, conflict: { sha: own[1], files: ["a/y.js"] }, conflictLeft: true } });
+    const resolve = sc.settle().find((k) => k.startsWith("resolve:root:rebase-"))!;
+    sc.complete(resolve, { report: { state: "already fixed", explanation: "the patch under it does the same", feedback: [] } });
+    sc.add({ type: "config-set", request: ID, config: { ...sc.state().config, baseCommits: [] } });
+    // A rewrite started meanwhile fails twice on that cherry-pick.
+    const failing = `${ownKey}:other`;
+    sc.add({ type: "job-started", request: ID, job: "j-failing-1", kind: "script", name: "stack.ts rewrite", purpose: { key: failing, what: "rewrite", stack: "root" }, cwd: sc.state().stacks.root.worktree } as EventInput);
+    sc.add({ type: "job-finished", request: ID, job: "j-failing-1", exitCode: 1, error: "a cherry-pick is in progress in /wt; resolve it (git cherry-pick --continue) or abort it first" } as EventInput);
+    sc.add({ type: "needs-user", request: ID, key: "failed:j-failing-1", action: "stack.ts rewrite failed twice", job: "j-failing-1" } as EventInput);
+    const started = sc.settle();
+    assert.ok(started.includes(`abort:${left}:abandoned`), started.join(" "));
+    assert.ok(sc.open().includes("failed:j-failing-1"));
+    sc.complete(`abort:${left}:abandoned`, { output: "" });
+    sc.settle();
+    assert.ok(!sc.open().includes("failed:j-failing-1"), "what failed on it asks nothing once it's aborted");
+  });
+
   it("pushes the stack with the request's own DEBUG commits (debugCommits) on top, after tryWith's", () => {
     const sc = stacked(undefined, { tryWith: "164da8583219", debugCommits: [sha("9")] });
     sc.complete("try-with:164da8583219", { output: { branch: `${ID}-try-with`, shas: [sha("7")] } });

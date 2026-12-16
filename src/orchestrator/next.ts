@@ -234,6 +234,8 @@ const FIXING: ItemState[] = ["fix verified locally", "in critical review", "revi
 const REPLIES_TOO = " If your report has draft replies (`replies`), make each one still true of the amended patch: they're posted as they are.";
 // Where commits land before central has them: a patch built on one of them needs it in its base.
 const AUTOLAND = "origin/autoland";
+// What stack.ts says when a cherry-pick is in progress where it runs.
+const CHERRY_PICK_IN_PROGRESS = "a cherry-pick is in progress";
 const ABORT_CHERRY_PICK = 'test ! -e "$(git rev-parse --git-path CHERRY_PICK_HEAD)" || git cherry-pick --abort';
 const PRE_SUBMIT: ItemState[] = ["in stack", "in try"];
 const STACKED: ItemState[] = ["in stack", "in try", "waiting for review", "addressing review comments", "fixed", "landed"];
@@ -684,6 +686,7 @@ class Planner {
     this.sinceApproved();
     this.supersededFailures();
     this.abandonedConflicts();
+    this.abortedConflictFailures();
     // Last: a worktree a job starts in this pass (an author resumed in the one just restored for it) stays.
     this.pruneWorktrees();
   }
@@ -942,8 +945,12 @@ class Planner {
     this.event(this.ev("needs-user", { key, ...fields }));
   }
 
+  // Once a pass: the state isn't folded again until it ends.
+  private readonly cleared = new Set<string>();
   clear(key: string): void {
-    if (this.s.needsUser.some((n) => n.key === key)) this.event(this.ev("user-done", { key, byFactory: true }));
+    if (this.cleared.has(key) || !this.s.needsUser.some((n) => n.key === key)) return;
+    this.cleared.add(key);
+    this.event(this.ev("user-done", { key, byFactory: true }));
   }
 
   note(text: string): void {
@@ -1002,6 +1009,15 @@ class Planner {
       if (again) this.start(key, { ...again, purpose: { ...again.purpose } });
       return undefined;
     }
+    // It failed on a cherry-pick a conflict left in its worktree, aborted since: made again, however many times it failed.
+    if (last.end.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.view.jobs.some((j) => j.cwd === last.cwd && j.purpose.what === "abort" && succeeded(j) && j.startedAt > last.startedAt)) {
+      const again = make?.() ?? this.ctx.plan?.(last.job);
+      if (again) {
+        for (const j of jobs) this.clear(`failed:${j.job}`);
+        this.start(key, { ...again, purpose: { ...again.purpose } });
+        return undefined;
+      }
+    }
     // The branch is read first (submitted()); the job is made again from what it has, under another key.
     if (last.end.error?.includes(BRANCH_MOVED)) return undefined;
     // It couldn't start (its directory gone: a freed worktree): made again from what it has now, when that runs
@@ -1058,8 +1074,7 @@ class Planner {
     for (const cwd of cwds) {
       const writers = this.view.jobs.filter((j) => j.cwd === cwd && ["assemble", "rewrite", "try-branch", "resolve", "abort"].includes(j.purpose.what));
       if (writers.some((j) => !j.end)) continue;
-      // One that failed (on that conflict, say) changed nothing.
-      const last = writers.filter(succeeded).at(-1);
+      const last = this.lastWriter(writers);
       if (!last || last.purpose.what === "resolve" || last.purpose.what === "abort") continue;
       const out = this.out<{ conflictLeft?: boolean; conflict?: { sha: string } }>(last);
       if (!out.conflictLeft || !out.conflict) continue;
@@ -1070,11 +1085,25 @@ class Planner {
     }
   }
 
+  // What failed on a cherry-pick left in its worktree, aborted since, asks nothing: the one still wanted runs again
+  // (want), the others were superseded meanwhile.
+  private abortedConflictFailures(): void {
+    for (const n of this.s.needsUser) {
+      const j = n.key.startsWith("failed:") ? this.view.jobs.find((x) => x.job === n.key.slice("failed:".length)) : undefined;
+      if (j?.end?.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.view.jobs.some((a) => a.cwd === j.cwd && a.purpose.what === "abort" && succeeded(a) && a.startedAt > j.startedAt)) this.clear(n.key);
+    }
+  }
+
+  // The last of a worktree's writers that changed it. One that failed (on that conflict, say) changed nothing, nor did a
+  // resolve-conflict that resolved nothing ("already fixed", "semantic"): the conflict before it is still in progress.
+  private lastWriter(writers: JobRecord[]): JobRecord | undefined {
+    return writers.filter((j) => succeeded(j) && !(j.purpose.what === "resolve" && this.rep<ResolveConflictReport>(j).state !== "resolved")).at(-1);
+  }
+
   private conflictLeft(cwd: string): boolean {
     const writers = this.view.jobs.filter((j) => j.cwd === cwd && ["assemble", "rewrite", "try-branch", "resolve", "abort"].includes(j.purpose.what));
     if (writers.some((j) => !j.end && (j.purpose.what === "resolve" || j.purpose.what === "abort"))) return true;
-    // One that failed (on that conflict, say) changed nothing.
-    const last = writers.filter(succeeded).at(-1);
+    const last = this.lastWriter(writers);
     if (!last?.end || last.purpose.what === "resolve" || last.purpose.what === "abort") return false;
     return this.out<{ conflictLeft?: boolean }>(last).conflictLeft === true && this.ctx.now - last.end.at < 10 * 60_000;
   }
