@@ -764,18 +764,20 @@ ul.changes li:not(.more) > details.fold > summary::before { display: inline-bloc
 /* A try push's results, as try.html shows them: one table row a test, under what the factory did with it. */
 .tally { margin: 2px 0 4px; }
 .held { margin: 4px 0; }
-.dgroup { margin: 4px 0 8px; }
-.dhead { margin: 2px 0; }
-.dhead .count { color: var(--text-muted); font-size: 11px; }
-table.fails { width: 100%; border-collapse: collapse; table-layout: fixed; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; }
+table.fails { width: 100%; margin: 2px 0 8px; border-collapse: collapse; table-layout: fixed; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; }
 table.fails td { padding: 3px 6px; vertical-align: top; border-top: 1px solid var(--border); font-size: 12px; }
 table.fails tr:first-child td { border-top: none; }
-table.fails td.n { width: 34px; font-weight: 600; color: var(--critical); text-align: right; }
+table.fails tr.dhead td { padding: 2px 6px; font-weight: 600; background: var(--track); line-height: 16px; }
+table.fails tr.dhead .count { color: var(--text-muted); font-weight: 400; font-size: 11px; }
+table.fails tr.dhead a { font-weight: 600; }
+table.fails td.n { font-weight: 600; color: var(--critical); text-align: right; }
 table.fails td.n.int { color: var(--serious); }
 table.fails td.n .of { font-weight: 400; color: var(--text-muted); font-size: 11px; }
-table.fails td:nth-child(2) { width: 58px; }
-table.fails td.chips { width: 120px; }
-table.fails td.chips + td.chips { width: 74px; }
+/* Fixed layout takes its widths from the first row, a heading's: the columns say them. */
+table.fails col.c-n { width: 34px; }
+table.fails col.c-st { width: 64px; }
+table.fails col.c-os { width: 120px; }
+table.fails col.c-b { width: 74px; }
 table.fails td.t { overflow: hidden; }
 table.fails .path { overflow-wrap: anywhere; }
 table.fails .path .int { color: var(--serious); font-size: 11px; margin-left: 4px; }

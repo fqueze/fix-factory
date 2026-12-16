@@ -199,6 +199,7 @@ export type Action = { type: "event"; event: EventInput } | { type: "start"; pla
 
 export const HOUR = 3600_000;
 export const EARLY_WORK_LIST_MS = 2 * HOUR;
+const SHOWN_READ_MS = 10 * 60_000; // how often a running push's results are read again for its row
 // How the meta bug's draft lists its patches: in its prompt, and in the message of a session writing it again.
 const META_SECTIONS = 'under one section title per kind, each kind once, in this order: "Skip-if annotations" (patches that only change test manifests), "Test fixes", "Product fixes"; a section with no patch is left out, and within one the patches keep the given order. The patches of one fix (the same `fix`, next to each other) are one bullet, naming each patch\'s bug: a fix with a product patch is a product fix, under that section.';
 export const SUBMIT_IMPORT_MS = 2 * 60_000;
@@ -4478,6 +4479,12 @@ class Planner {
       const reads = this.view.jobs.filter((j) => j.purpose.key.startsWith(`try-table:${p.id}:`));
       const others = [...reads.map((j) => j.purpose.key), ...[...this.startedKeys].filter((k) => k.startsWith(`try-table:${p.id}:`))].filter((k) => k !== `try-table:${p.id}:final`);
       if (!others.length && p.rev && p.result === "failures") this.want(`try-table:${p.id}:final`, () => this.cli("try-table", "failures.ts", ["try-table", p.rev!], { purpose: { push: p.id } }));
+      // While it runs, read again every 10 min as its jobs finish, for its row: triage still reads its early and final
+      // runs only.
+      const last = reads.at(-1);
+      if (p.rev && p.result === undefined && p.progress && last?.end !== undefined && this.ctx.now - last.startedAt >= SHOWN_READ_MS) {
+        this.want(`try-table:${p.id}:seen-${p.progress.done}`, () => this.cli("try-table", "failures.ts", ["try-table", p.rev!], { purpose: { push: p.id } }));
+      }
       const done = reads.filter(succeeded);
       const read = done.findLast((j) => j.purpose.key.split(":")[2].startsWith("final")) ?? done.at(-1);
       if (read) this.recordTable(p.id, read.purpose.key.split(":")[2], this.out<TryTable>(read));

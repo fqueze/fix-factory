@@ -953,6 +953,27 @@ describe("3. work list", () => {
     assert.deepEqual(Object.keys(sc.state().items), ["i-test-a", "i-test-b"]);
   });
 
+  it("reads a running push's results again every 10 min as its jobs finish, for its row, without triaging them again", () => {
+    const sc = new Scenario("try-push", { rev: "abc" });
+    sc.step();
+    sc.settle();
+    sc.add({ type: "try-progress", request: ID, push: "initial", done: 30, total: 50, failures: 1, tests: { done: 10, total: 20 } });
+    assert.ok(sc.step().includes("try-table:initial:early"));
+    sc.complete("try-table:initial:early", { output: table([{ test: "a/test_a.js", config: "linux/opt", result: "fail", failures: ["boom"], taskIds: ["T1"] }]) });
+    sc.settle();
+    sc.now += 9 * 60_000;
+    assert.ok(!sc.step().some((k) => k.startsWith("try-table:")), "not before 10 min");
+    sc.now += 60_000;
+    assert.ok(sc.step().includes("try-table:initial:seen-30"));
+    sc.complete("try-table:initial:seen-30", { output: table([{ test: "a/test_a.js", config: "linux/opt", result: "fail", failures: ["boom"], taskIds: ["T1"] }, { test: "b/test_b.js", config: "linux/opt", result: "fail", failures: ["bang"], taskIds: ["T2"] }]) });
+    const started = sc.settle();
+    assert.deepEqual(sc.state().pushes.initial.failing?.map((f) => f.test), ["a/test_a.js", "b/test_b.js"]);
+    assert.ok(!started.some((k) => /^(collect|triage|cluster):initial:seen/.test(k)), String(started));
+    // Nothing finished since: no read.
+    sc.now += 20 * 60_000;
+    assert.ok(!sc.step().some((k) => k.startsWith("try-table:")));
+  });
+
   it("runs early once half the requested test tasks finished, without waiting 2 h", () => {
     const sc = new Scenario("try-push", { rev: "abc" });
     sc.step();

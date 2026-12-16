@@ -52,9 +52,11 @@ function decisionsOf(row: string): string[] {
   const text = (h: string) => h.replace(/<form[^]*?<\/form>/g, "").replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
   return row.split('<h5 class="verdict">').slice(1).flatMap((sec) => {
     const title = text(sec.slice(0, sec.indexOf('<span class="count">')));
-    return [...sec.matchAll(/<div class="dgroup"><div class="dhead">→ ([^]*?)<\/div><table class="fails"><tbody>([^]*?)<\/tbody>/g)].map(([, head, body]) => {
-      const tests = [...body.matchAll(/<div class="path">([^]*?)<\/div>(?:<div class="msg[^>]*>[^]*?<\/div>)?(?:<div class="why">→ ([^]*?)<\/div>)?<\/td>/g)].map(([, t, why]) => `${text(t)}${why ? ` (${text(why)})` : ""}`);
-      return `${title}: ${text(head.replace(/ <span class="count">\d+<\/span>$/, ""))}: ${tests.join(", ")}`;
+    const body = sec.slice(sec.indexOf("<tbody>"), sec.indexOf("</tbody>"));
+    return body.split('<tr class="dhead"><td colspan="5">').slice(1).map((g) => {
+      const head = g.slice(0, g.indexOf("</td></tr>")).replace(/ <span class="count">\d+<\/span>$/, "");
+      const tests = [...g.matchAll(/<div class="path">([^]*?)<\/div>(?:<div class="msg[^>]*>[^]*?<\/div>)?(?:<div class="why">→ ([^]*?)<\/div>)?<\/td>/g)].map(([, t, why]) => `${text(t)}${why ? ` (${text(why)})` : ""}`);
+      return `${title}: ${text(head)}: ${tests.join(", ")}`;
     });
   });
 }
@@ -2012,6 +2014,8 @@ describe("a made push's row", () => {
     assert.ok(decisionsOf(again).includes("Ignored: passed on rerun: an intermittent failure, not this request's to fix: test_nobody.js passed on rerun"));
     assert.match(again, /<td class="n int" title="Failed in 1 job, passed in 1">1<span class="of">\/2<\/span><\/td><td><span class="st timeout" title="It timed out">TIMEOUT<\/span>/);
     assert.match(again, /<div class="msg mono clamp1"[^>]*>Test timed out<\/div>/);
+    // Counted as try.html counts them: a test the harness reran in its job, where it passed, failed no job.
+    assert.match(again, /<div class="sub tally">2 tests failed; 1 more failed, then passed when rerun in their job<\/div>/);
   });
 
   it("names the groups whose authors got its failures", () => {
@@ -2048,7 +2052,7 @@ describe("a made push's row", () => {
     const elsewhere = { ...r, id: "r-other", title: "Other failures" };
     const row = () => rowOf(renderRequest(r, { ...ctx, testElsewhere: (t) => (t === other.group.tests[0] ? elsewhere : undefined) }, true).value, "push-idb-quota-ask-b461");
     assert.match(decisionsOf(row())[0], /^Ignored: left to Other failures: it has a work item for it: /);
-    assert.match(row(), /→ left to <a href="\/requests\/r-other">Other failures<\/a>: it has a work item for it/);
+    assert.match(row(), /<tr class="dhead"><td colspan="5">left to <a href="\/requests\/r-other">Other failures<\/a>: it has a work item for it<\/td><\/tr>/);
   });
 
   it("a green push says only that", () => {
