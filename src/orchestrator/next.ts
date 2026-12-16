@@ -121,6 +121,11 @@ export interface ItemWorktree {
 // resumeAuthor() name them.
 // An item whose author waits for its worktree (your message, queued while it was freed): restored for it, the worktree
 // isn't idle though the item's state still is, until its author starts.
+// An item in a few words, for messages: its test's file name, or the title of one that isn't a test failure.
+function groupShortName(g: FailureGroup): string {
+  return g.task !== undefined || !g.tests.length ? g.message : basename(g.tests[0]);
+}
+
 function waitedFor(s: RequestState, view: View, item: ItemId): boolean {
   return (s.queuedAuthors ?? []).some((q) => q.item === item && !view.byKey.has(q.key));
 }
@@ -3058,7 +3063,7 @@ class Planner {
       const repro = items.filter((i) => i.state === "waiting for a try repro");
       if (items.every((i) => !WITH_PATCHES.includes(i.state)) && repro.length) {
         // DEBUG commits go to try on top of the stack: without one, nothing carries them but a push of their own.
-        if (unpushed.length) this.raise("repro-only", { action: "Only DEBUG commits are left, and no stack to push them with", detail: `${unpushed.map((g) => basename(g.item.group.tests[0])).join(", ")}: Push now on their rows pushes them on their own, or close these items.` });
+        if (unpushed.length) this.raise("repro-only", { action: "Only DEBUG commits are left, and no stack to push them with", detail: `${unpushed.map((g) => groupShortName(g.item.group)).join(", ")}: Push now on their rows pushes them on their own, or close these items.` });
       } else if (items.every((i) => !WITH_PATCHES.includes(i.state))) {
         // The items you accepted from its plan are made later in this pass (askedItems): none of them ended yet.
         if (this.workListPending || this.asksYou() || this.planPending() || this.unmadeItems().length) return;
@@ -3956,7 +3961,7 @@ class Planner {
     );
     // Nothing to push, its planner says: the stack's next push carries them, or you tell their authors.
     if (planned && !planned.ids.length) {
-      this.raise(`debug-none:${h}`, { action: "No try push planned for the DEBUG commits", detail: `${these.map((g) => basename(g.item.group.tests[0])).join(", ")}: its planner found nothing to push. Tell their authors what to do, or close these items.` });
+      this.raise(`debug-none:${h}`, { action: "No try push planned for the DEBUG commits", detail: `${these.map((g) => groupShortName(g.item.group)).join(", ")}: its planner found nothing to push. Tell their authors what to do, or close these items.` });
     }
   }
 
