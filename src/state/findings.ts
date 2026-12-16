@@ -31,14 +31,18 @@ export function patchFindings(r: RequestState, p: PatchView, report: (job: JobId
   }
   const stack = Object.values(r.stacks).find((s) => s.order.includes(p.id));
   const shas = r.patchShas[p.id] ?? [p.sha];
+  const names = (f: { patch: string }) => shas.some((x) => x.startsWith(f.patch.slice(0, 12)));
+  // The stack's latest review, and the latest review of new patches, before they went on it, that names this one.
   const stackReview = stack && jobs.findLast((j) => j.name === "review-stack" && j.purpose?.stack === stack.id && ok(j));
-  const stackReport = stackReview && (report(stackReview.job) as ReviewStackReport | undefined);
-  if (stackReview && stackReport) {
+  const newReview = jobs.findLast((j) => j.name === "review-new-patches" && ok(j) && ((report(j.job) as ReviewStackReport | undefined)?.findings ?? []).some(names));
+  for (const rv of [newReview, stackReview]) {
+    const rep = rv && (report(rv.job) as ReviewStackReport | undefined);
+    if (!rv || !rep) continue;
     // Only its must-fix findings go to the authors, each in a run of its own.
-    const addressed = authorRuns.some((j) => j.purpose!.key.endsWith(`:stack-review:${stackReview.job}`));
-    stackReport.findings.forEach((f, i) => {
+    const addressed = authorRuns.some((j) => j.purpose!.key.endsWith(`:stack-review:${rv.job}`));
+    rep.findings.forEach((f, i) => {
       const sha = shas.find((x) => x.startsWith(f.patch.slice(0, 12)));
-      if (sha) out.push({ id: `f-${stackReview.job}-${i}`, job: stackReview.job, of: "stack", severity: f.severity, text: f.text, sha, t: stackReview.startedAt, addressed: addressed && f.severity === "must-fix" });
+      if (sha) out.push({ id: `f-${rv.job}-${i}`, job: rv.job, of: "stack", severity: f.severity, text: f.text, sha, t: rv.startedAt, addressed: addressed && f.severity === "must-fix" });
     });
   }
   return out;

@@ -645,6 +645,7 @@ const JOB_LABELS: Record<string, string> = {
   "resolve-conflict": "resolve conflict",
   "review-patch": "critical review",
   "review-stack": "review stack",
+  "review-new-patches": "review new patches",
   "revise-bug-draft": "revise bug draft",
   "route-request": "route request",
   "triage-try": "triage try results",

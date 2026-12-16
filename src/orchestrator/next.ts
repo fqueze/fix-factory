@@ -3327,83 +3327,7 @@ class Planner {
       ],
     });
     if (!review) return;
-    const mustFix = this.rep<ReviewStackReport>(review).findings.filter((f) => f.severity === "must-fix");
-    // An earlier version counted every review of the stack, whatever they were about.
-    this.clear(`failed:${review.job}`);
-    if (mustFix.length > 0) {
-      const byItem = new Map<ItemId, string[]>();
-      // What each item is asked about, by the patches a finding names: its rounds are those of earlier reviews that
-      // named the same ones, whichever way they went.
-      const pairs = new Map<ItemId, Set<string>>();
-      const ask = (item: ItemId, line: string, f: ReviewStackReport["findings"][number]) => {
-        byItem.set(item, [...(byItem.get(item) ?? []), line]);
-        pairs.set(item, (pairs.get(item) ?? new Set()).add(this.findingPair(f)));
-      };
-      for (const f of mustFix) {
-        const p = this.patchBySha(f.patch);
-        // A change that belongs in another item's commit goes to that commit's author, the only one who can amend it:
-        // once it has it, the assembly finds the flagged patch covered, and its author drops what it no longer adds.
-        const into = f.into ? this.patchBySha(f.into) : undefined;
-        if (into?.item && into.item !== p?.item && !TERMINAL.includes(this.s.items[into.item]?.state)) {
-          // Its author answered this review and the stack still has both: its commit already had the change (the same
-          // diff twice applies twice, never "covered"), and the flagged patch's author is the one to drop it.
-          const intoKey = `author:${into.item}${this.itemEpoch(into.item)}:stack-review:${review.job}`;
-          if (p?.item && this.view.byKey.get(intoKey)?.some((j) => j.end)) {
-            this.clear(`stack-review:${into.item}:${review.job}`);
-            const said = (this.view.byKey.get(intoKey)!.findLast(succeeded) && this.rep<{ summary?: string }>(this.view.byKey.get(intoKey)!.findLast(succeeded)!).summary?.trim()) || "";
-            const line = `- ${p.title}: “${into.title}” (\`git show ${into.sha.slice(0, 12)}\`, another item's patch) already makes this change, and stays: drop yours, or keep only what it adds beyond that patch. The stack review: ${f.text}${said ? ` That patch's author: ${said.slice(0, 600)}` : ""}`;
-            ask(p.item, line, f);
-            continue;
-          }
-          const line = `- ${into.title}: take in the change of “${p?.title ?? f.patch}” (\`git show ${f.patch.slice(0, 12)}\`, another item's patch, which its author then drops): ${f.text}`;
-          ask(into.item, line, f);
-          continue;
-        }
-        // A commit it can't place among the stack's patches is nobody's to fix: it asks you, rather than the author of
-        // whichever patch comes first.
-        if (!p?.item) {
-          this.raise(`stack-review:unplaced:${review.job}`, { action: "The stack review flags a commit that isn't one of the stack's patches", detail: `${f.patch.slice(0, 12)}: ${f.text}`.slice(0, 1000), job: review.job });
-          continue;
-        }
-        ask(p.item, `- ${p.title}: ${f.text}`, f);
-      }
-      let waiting = false;
-      for (const [item, lines] of byItem) {
-        const flag = `stack-review:${item}:${review.job}`;
-        // You dismissed its ⚑: its patch goes on as it is.
-        if (this.view.done.has(flag)) continue;
-        waiting = true;
-        const key = `author:${item}${this.itemEpoch(item)}:stack-review:${review.job}`;
-        // An author that already answered stack reviews of its patch this many times, or this one without changing it,
-        // and is still flagged, comes to you on its item's row, where you can tell it what to do, close it or dismiss it.
-        const prefix = `author:${item}${this.itemEpoch(item)}:stack-review:`;
-        const same = (j: JobRecord) => {
-          const earlier = this.view.jobs.find((x) => x.job === j.purpose.key.slice(prefix.length));
-          return !!earlier && succeeded(earlier) && this.rep<ReviewStackReport>(earlier).findings.some((f) => f.severity === "must-fix" && pairs.get(item)!.has(this.findingPair(f)));
-        };
-        const rounds = this.view.jobs.filter((j) => j.item === item && j.purpose.key.startsWith(prefix) && j.end && same(j));
-        const asked = rounds.length;
-        if (asked >= STACK_REVIEW_ROUNDS || this.view.byKey.get(key)?.some((j) => j.end)) {
-          // What its author said to it, with the finding: you decide between them.
-          const answered = this.view.byKey.get(key)?.findLast(succeeded) ?? rounds.findLast(succeeded);
-          const said = answered && (this.rep<{ summary?: string }>(answered).summary ?? "").trim();
-          this.raise(flag, {
-            action: asked >= STACK_REVIEW_ROUNDS ? `The stack review still flags its patch after ${asked} rounds with its author` : "The stack review still flags its patch after its author's answer",
-            detail: `${lines.join("\n").slice(0, 700)}${said ? `\nIts author answered: ${said.slice(0, 600)}` : ""}`,
-            job: review.job,
-            item,
-          });
-          continue;
-        }
-        this.resumeAuthor(
-          item,
-          key,
-          "stack review",
-          `The review of the whole stack found problems with your patch:\n${lines.join("\n")}\n\nIt reviewed the stack's copy of your patch (branch ${info.branch}), which differs from your commit where a conflict with a patch under it was resolved: compare them (\`git log -p ${this.config.baseRef}..${info.branch}\`). Address them by amending your commit; a finding only in the stack's copy, say so in your summary. If another patch of the stack already does what yours does, drop your commits and report "left as-is", with that commit's sha in \`coveredBy\`. Then end with the JSON report again.`,
-        );
-      }
-      if (waiting) return;
-    }
+    if (this.stackFindings(review, `It reviewed the stack's copy of your patch (branch ${info.branch}), which differs from your commit where a conflict with a patch under it was resolved: compare them (\`git log -p ${this.config.baseRef}..${info.branch}\`). Address them by amending your commit; a finding only in the stack's copy, say so in your summary.`)) return;
     const summaryFile = dataPath(this.config, this.s.id, `summary-${id}-${hash}.json`);
     this.want(`summary:${id}:${hash}`, () =>
       this.cli("summary", "stack.ts", ["summary", summaryFile], {
@@ -5484,6 +5408,87 @@ class Planner {
     };
   }
 
+  // A review of the stack's must-fix findings, each to the author that can address it (true: one is, or waits for
+  // you). what: which copy of the patch it reviewed, and how to address them.
+  private stackFindings(review: JobRecord, what: string): boolean {
+    const mustFix = this.rep<ReviewStackReport>(review).findings.filter((f) => f.severity === "must-fix");
+    // An earlier version counted every review of the stack, whatever they were about.
+    this.clear(`failed:${review.job}`);
+    if (mustFix.length === 0) return false;
+    const byItem = new Map<ItemId, string[]>();
+    // What each item is asked about, by the patches a finding names: its rounds are those of earlier reviews that
+    // named the same ones, whichever way they went.
+    const pairs = new Map<ItemId, Set<string>>();
+    const ask = (item: ItemId, line: string, f: ReviewStackReport["findings"][number]) => {
+      byItem.set(item, [...(byItem.get(item) ?? []), line]);
+      pairs.set(item, (pairs.get(item) ?? new Set()).add(this.findingPair(f)));
+    };
+    for (const f of mustFix) {
+      const p = this.patchBySha(f.patch);
+      // A change that belongs in another item's commit goes to that commit's author, the only one who can amend it:
+      // once it has it, the assembly finds the flagged patch covered, and its author drops what it no longer adds.
+      const into = f.into ? this.patchBySha(f.into) : undefined;
+      if (into?.item && into.item !== p?.item && !TERMINAL.includes(this.s.items[into.item]?.state)) {
+        // Its author answered this review and the stack still has both: its commit already had the change (the same
+        // diff twice applies twice, never "covered"), and the flagged patch's author is the one to drop it.
+        const intoKey = `author:${into.item}${this.itemEpoch(into.item)}:stack-review:${review.job}`;
+        if (p?.item && this.view.byKey.get(intoKey)?.some((j) => j.end)) {
+          this.clear(`stack-review:${into.item}:${review.job}`);
+          const said = (this.view.byKey.get(intoKey)!.findLast(succeeded) && this.rep<{ summary?: string }>(this.view.byKey.get(intoKey)!.findLast(succeeded)!).summary?.trim()) || "";
+          const line = `- ${p.title}: “${into.title}” (\`git show ${into.sha.slice(0, 12)}\`, another item's patch) already makes this change, and stays: drop yours, or keep only what it adds beyond that patch. The stack review: ${f.text}${said ? ` That patch's author: ${said.slice(0, 600)}` : ""}`;
+          ask(p.item, line, f);
+          continue;
+        }
+        const line = `- ${into.title}: take in the change of “${p?.title ?? f.patch}” (\`git show ${f.patch.slice(0, 12)}\`, another item's patch, which its author then drops): ${f.text}`;
+        ask(into.item, line, f);
+        continue;
+      }
+      // A commit it can't place among the stack's patches is nobody's to fix: it asks you, rather than the author of
+      // whichever patch comes first.
+      if (!p?.item) {
+        this.raise(`stack-review:unplaced:${review.job}`, { action: "The stack review flags a commit that isn't one of the stack's patches", detail: `${f.patch.slice(0, 12)}: ${f.text}`.slice(0, 1000), job: review.job });
+        continue;
+      }
+      ask(p.item, `- ${p.title}: ${f.text}`, f);
+    }
+    let waiting = false;
+    for (const [item, lines] of byItem) {
+      const flag = `stack-review:${item}:${review.job}`;
+      // You dismissed its ⚑: its patch goes on as it is.
+      if (this.view.done.has(flag)) continue;
+      waiting = true;
+      const key = `author:${item}${this.itemEpoch(item)}:stack-review:${review.job}`;
+      // An author that already answered stack reviews of its patch this many times, or this one without changing it,
+      // and is still flagged, comes to you on its item's row, where you can tell it what to do, close it or dismiss it.
+      const prefix = `author:${item}${this.itemEpoch(item)}:stack-review:`;
+      const same = (j: JobRecord) => {
+        const earlier = this.view.jobs.find((x) => x.job === j.purpose.key.slice(prefix.length));
+        return !!earlier && succeeded(earlier) && this.rep<ReviewStackReport>(earlier).findings.some((f) => f.severity === "must-fix" && pairs.get(item)!.has(this.findingPair(f)));
+      };
+      const rounds = this.view.jobs.filter((j) => j.item === item && j.purpose.key.startsWith(prefix) && j.end && same(j));
+      const asked = rounds.length;
+      if (asked >= STACK_REVIEW_ROUNDS || this.view.byKey.get(key)?.some((j) => j.end)) {
+        // What its author said to it, with the finding: you decide between them.
+        const answered = this.view.byKey.get(key)?.findLast(succeeded) ?? rounds.findLast(succeeded);
+        const said = answered && (this.rep<{ summary?: string }>(answered).summary ?? "").trim();
+        this.raise(flag, {
+          action: asked >= STACK_REVIEW_ROUNDS ? `The stack review still flags its patch after ${asked} rounds with its author` : "The stack review still flags its patch after its author's answer",
+          detail: `${lines.join("\n").slice(0, 700)}${said ? `\nIts author answered: ${said.slice(0, 600)}` : ""}`,
+          job: review.job,
+          item,
+        });
+        continue;
+      }
+      this.resumeAuthor(
+        item,
+        key,
+        "stack review",
+        `The review of the whole stack found problems with your patch:\n${lines.join("\n")}\n\n${what} If another patch of the stack already does what yours does, drop your commits and report "left as-is", with that commit's sha in \`coveredBy\`. Then end with the JSON report again.`,
+      );
+    }
+    return waiting;
+  }
+
   // The flag asking you to submit a stack's patches that aren't on Phabricator yet.
   private submitNew(st: StackView, unsent: PatchId[]): Omit<NeedsUser, "key" | "since"> {
     const ps = unsent.map((pid) => this.s.patches[pid]);
@@ -5547,6 +5552,15 @@ class Planner {
           }),
         );
       };
+      // The new patches, reviewed with the stack first: one doing what a patch of the stack, or another new one, does
+      // already goes back to its author, rather than conflicting on top of the stack, one rewrite at a time.
+      if (fresh.length) {
+        const review = this.wantAgent(`review-new:${st.id}:${h}`, "review-stack", "review-new-patches", { base: st.base ?? this.config.baseRef, branch: st.branch, worktree: st.worktree, shas: fresh.map((p) => p.sha).join(" ") }, {
+          cwd: st.worktree,
+          purpose: { stack: st.id },
+        });
+        if (!review || this.stackFindings(review, "It reviewed your commit, before it goes on top of the stack. Address them by amending your commit.")) continue;
+      }
       let rw = rewrite(key);
       if (!rw) continue;
       // Each conflict resolved, the rewrite runs again (for the Differential Revision lines and the patches after it),

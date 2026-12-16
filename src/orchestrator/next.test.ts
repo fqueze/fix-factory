@@ -112,7 +112,7 @@ function investigating(sc: Scenario, item: string): void {
 }
 
 // The author reports a fix; import, lint and review all pass.
-function reviewed(sc: Scenario, item: string, commit: string, test: string, opts: { title?: string; bug?: number | null; report?: object } = {}): void {
+function reviewed(sc: Scenario, item: string, commit: string, test: string, opts: { title?: string; bug?: number | null; report?: object; newReviewLeft?: boolean } = {}): void {
   // A fix has a bug of its own: the one its title gives, or else one to file.
   sc.complete(`author:${item}:initial`, { report: fixed([commit], opts.bug ? opts.report : { bugDraft: { ...bugDraft, summary: `Fix ${test}` }, ...opts.report }) });
   sc.settle();
@@ -126,6 +126,15 @@ function reviewed(sc: Scenario, item: string, commit: string, test: string, opts
   if (sc.view().byKey.has(`lint-bug:${author}`)) sc.complete(`lint-bug:${author}`, { output: lintOk });
   sc.settle();
   sc.complete(`review:${patch}:${author}`, { report: ok });
+  sc.settle();
+  if (!opts.newReviewLeft) newPatchesReviewed(sc);
+}
+
+const noStackFindings = { findings: [], addDeps: [], removeDeps: [], feedback: [] };
+
+// A review of new patches before they go on top of a submitted stack, finding nothing.
+function newPatchesReviewed(sc: Scenario): void {
+  for (const j of sc.view().jobs.filter((j) => !j.end && j.purpose.key.startsWith("review-new:"))) sc.complete(j.purpose.key, { report: noStackFindings });
   sc.settle();
 }
 
@@ -5239,6 +5248,7 @@ function backedOutAndAsked(early?: string[]): Scenario {
       else if (k.startsWith("since:")) sc.complete(k, { output: { changes: [], removed: [] } });
       else if (k.startsWith("lint:")) sc.complete(k, { output: lintOk });
       else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+      else if (k.startsWith("review-new:")) sc.complete(k, { report: noStackFindings });
       else if (k.startsWith("rewrite-review:")) sc.complete(k, { output: { mapping: { [sha("5")]: sha("6") } } });
       else if (k.startsWith("interdiff:")) sc.complete(k, { output: { diff: "-a\n+b\n", method: "same-parent" } });
       else if (k.startsWith("append:")) sc.complete(k, { output: { mapping: { [sha("7")]: sha("8") } } });
@@ -5279,6 +5289,7 @@ describe("an answer changing several of an item's submitted patches", () => {
         if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
         else if (k.startsWith("lint")) sc.complete(k, { output: lintOk });
         else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+        else if (k.startsWith("review-new:")) sc.complete(k, { report: noStackFindings });
         else if (k.startsWith("rewrite-review:")) sc.complete(k, { output: { mapping: { [sha("c")]: sha("c"), [sha("d")]: sha("d") } } });
         else if (k.startsWith("interdiff:")) sc.complete(k, { output: { diff: "-a\n+b\n", method: "same-parent" } });
         else if (k.startsWith("test-plan:")) sc.complete(k, { report: { testPlan: "- Ran it.", feedback: [] } });
@@ -6332,6 +6343,7 @@ describe("9. a try push of a submitted stack", () => {
       if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
       else if (k.startsWith("lint:")) sc.complete(k, { output: lintOk });
       else if (reviews && k.startsWith("review:")) sc.complete(k, { report: ok });
+      else if (k.startsWith("review-new:")) sc.complete(k, { report: noStackFindings });
     };
     for (let i = 0; i < 4; i++) for (const k of sc.settle()) done(k, false);
     assert.ok(sc.view().jobs.some((j) => j.purpose.key.startsWith("review:p-test-c") && !j.end), "in review");
@@ -6436,6 +6448,22 @@ describe("9. a try push of a submitted stack", () => {
     const started = sc.settle();
     assert.ok(started.includes(`author:i-test-c:covered:${job}`), String(started));
     assert.ok(!sc.open().some((k) => k.startsWith("failed:")), "nothing asked of you");
+  });
+
+  it("a new patch on top of a submitted stack is reviewed with it first: one doing what the stack does already goes back to its author before any rewrite", () => {
+    const sc = inReview();
+    sc.complete("poll:0", { output: polled("needs-review", [], "pending") });
+    sc.settle();
+    sc.add({ type: "item-created", request: ID, item: "i-test-c", folder: "a", group: { message: "crash", tests: ["a/test_c.js"], configs: [] } });
+    investigating(sc, "i-test-c");
+    reviewed(sc, "i-test-c", sha("3"), "a/test_c.js", { title: "Bug 33 - Fix test_c, r=smaug.", bug: 33, newReviewLeft: true });
+    const review = sc.view().jobs.find((j) => !j.end && j.purpose.key.startsWith("review-new:root:"))!.purpose.key;
+    assert.equal(sc.plan(review).agent?.vars?.shas, sha("3"));
+    assert.ok(!sc.view().jobs.some((j) => j.purpose.key.startsWith("append:")), "not on the stack before its review");
+    const job = sc.complete(review, { report: { ...noStackFindings, findings: [{ patch: sha("3"), severity: "must-fix", text: `${sha("1").slice(0, 12)} makes the same change` }] } });
+    const started = sc.settle();
+    assert.ok(started.includes(`author:i-test-c:stack-review:${job}`), String(started));
+    assert.ok(!started.some((k) => k.startsWith("append:")));
   });
 
   it("a fix made after submission goes on top of the stack once reviewed, for you to submit, without the step going back", () => {

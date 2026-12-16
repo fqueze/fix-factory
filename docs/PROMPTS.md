@@ -20,6 +20,7 @@ that of `prompts/guides/<name>.md`: each agent gets a copy of the guides its pro
 | [resolve-conflict](#resolve-conflict) | sonnet | 5. Stack, 10. Landing | Resolve a text conflict while assembling or rewriting the stack. |
 | [estimate-review-effort](#estimate-review-effort) | haiku | 5. Stack | Rate a patch's review effort from 1 to 5. |
 | [review-stack](#review-stack) | opus | 5. Stack | Review the assembled stack as a whole. |
+| [review-new-patches](#review-new-patches) | opus | 5. Stack | Review patches about to go on top of a submitted stack, with it. |
 | [classify-review-comments](#classify-review-comments) | haiku | 9. Review comments | Classify each review comment, or say it needs nothing. |
 | [address-review](#address-review) | opus | 9. Review comments | Resume the author to address review comments, returning replies only where code doesn't speak for itself. |
 | [adapt-soft-dep](#adapt-soft-dep) | haiku | 10. Landing | Adjust two patches whose soft dependency was flipped by a reorder (Sonnet if not trivial). |
@@ -166,6 +167,14 @@ opus · 5. Stack · inputs: `base`, `branch`, `worktree`, `depsFile`
 
 ```
 Review the assembled stack {base}..{branch} in {worktree} (start from `git log --stat`), with its dependencies in {depsFile}. Each patch was already reviewed on its own, and its author's questions answered by the user: a problem within one patch alone (its approach, its tests, where or how it must land) is no finding of yours. Look only for what takes the stack to see: two patches solving the same problem differently, a shared helper changed under another patch, a root cause deferred that another patch was in a position to fix, and missing or wrong dependencies. Read diffs only where you need them. Return findings per patch, plus dependency additions and removals with a reason. A change that belongs in another patch (the two should be one commit) is a finding on the patch that has it, with the other commit's sha in `into`: that commit's author takes it in, as no author can amend another's commit. A patch in the wrong place (stacked below what it needs) is a dependency to add, never a finding: the factory reorders the stack from the dependencies, while a finding goes to the patch's author, who can't move it. A "Bug XXXXXXX" in a commit message is no finding: the user files those bugs later, and the factory puts their numbers in.
+```
+
+## review-new-patches
+
+opus · 5. Stack · inputs: `shas`, `base`, `branch`, `worktree`
+
+```
+Commits {shas} are new patches, each its author's commit (`git show` it), to go on top of the stack {base}..{branch} in {worktree} (start from `git log --stat` there). Each was already reviewed on its own: a problem within one patch alone (its approach, its tests) is no finding of yours. Look only for what takes the stack to see: a new patch doing what a patch of the stack, or another new patch, already does (a must-fix finding on the new one, between two new patches on the later one of the list, its text naming the other commit's sha: its author drops what that commit does already); two patches solving the same problem differently; a shared helper changed under another patch. A change that belongs in another patch (the two should be one commit, neither alone enough) is a finding on the patch that has it, with the other commit's sha in `into`: that commit's author takes it in. Read diffs only where you need them. Return findings per new patch; dependency additions and removals with a reason, of the new patches only. A "Bug XXXXXXX" in a commit message is no finding: the user files those bugs later.
 ```
 
 ## classify-review-comments
