@@ -900,12 +900,30 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(h, /<details class="row[^"]* b-(landable|ready|landed)" id="patch-/);
   });
 
-  it("6. verify on try: finished pushes are folded under one line, under the Try pushes heading", () => {
+  it("6. verify on try: the pushes waiting for you, then running, then the 5 latest finished, the rest and those declined folded", () => {
     const r = structuredClone(get("r-20261010-xpcshell-cwd"));
-    for (const p of Object.values(r.pushes)) if (!p.result) delete r.pushes[p.id];
-    const n = Object.keys(r.pushes).length;
+    r.pushes = {};
+    const push = (id: string, extra: Partial<RequestState["pushes"][string]> = {}) => (r.pushes[id] = { id, purpose: id, command: [], ...extra });
+    for (let n = 1; n <= 7; n++) push(`f${n}`, { rev: `r${n}`, url: "u", result: "green", summary: "green" });
+    push("d1", { declined: "no" });
+    push("d2", { declined: "replaced", withdrawn: true });
+    push("run", { rev: "rr", url: "u" });
+    push("wait");
+    r.needsUser.push({ key: "approve-push:wait", action: "a", detail: "d", push: "wait", since: r.createdAt });
     const h = renderRequest(r, ctx, true).value;
-    assert.match(h, new RegExp(`<span class="sec-name">Try pushes \\(${n}\\)</span>(?:(?!</h3>)[^])*</h3><div class="sec-body">(?:<form class="cmd joined ask-push"(?:(?!</form>)[^])*</form>)?<details class="fold pushes" data-fold="finished-pushes"><summary>${n} finished try push`));
+    const body = h.slice(h.indexOf('<span class="sec-name">Try pushes'));
+    const ids = [...body.matchAll(/<details class="row[^"]*" id="push-([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(ids.slice(0, 7), ["wait", "run", "f7", "f6", "f5", "f4", "f3"], "newest first");
+    assert.ok(body.indexOf('<details class="fold rest" data-fold="finished-rest"><summary>+2 more</summary>') > body.indexOf('id="push-f3"'));
+    // Those declined or withdrawn come after the rest, inside its fold, a line each until hovered.
+    const more = body.slice(body.indexOf('data-fold="finished-rest"'));
+    assert.match(more, /id="push-f1"[^]*<details class="fold declined" data-fold="declined-pushes"><summary>2 declined or withdrawn<\/summary>/);
+    assert.doesNotMatch(body, /finished try push/);
+    // Fewer than 5 finished: right after them.
+    for (const id of ["f1", "f2", "f3"]) delete r.pushes[id];
+    const few = renderRequest(r, ctx, true).value;
+    assert.doesNotMatch(few, /finished-rest/);
+    assert.match(few, /id="push-f4"[^]*?<\/details><\/div><details class="fold declined" data-fold="declined-pushes">/);
   });
 
   it("6. verify on try: a push's row names it by its few-word title, its full purpose in its tooltip", () => {

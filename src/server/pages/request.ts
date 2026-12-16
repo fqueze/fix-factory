@@ -300,19 +300,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
             html`${tryCheck ? html`<span class="checks sec-check"><span class="bad">${tryCheck.text}</span></span>` : null}${planned.length > 1 ? html`<span class="sec-controls">${approvePushControls(r, planned, back)}</span>` : null}`,
             pushable ? html`<span class="sec-link">${verifyStackButton()}</span>` : null,
           ),
-          html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${active.length ? html`<div class="rows">${active.map((p) => pushRowOf(r, p, ctx))}</div>` : null}${
-            finished.length || declined.length
-              ? html`<details class="fold pushes" data-fold="finished-pushes"><summary>${plural(finished.length, "finished try push")}${declined.length ? `, ${declined.length} declined or withdrawn` : ""}</summary>${foldContent(
-                  r,
-                  ctx,
-                  "finished-pushes",
-                  () =>
-                    html`<div class="rows">${finished.map((p) => pushRowOf(r, p, ctx))}${
-                      declined.length ? html`<details class="fold" data-fold="declined-pushes"><summary>${declined.length} declined or withdrawn</summary>${foldContent(r, ctx, "declined-pushes", () => html`<div class="rows">${declined.map((p) => pushRowOf(r, p, ctx))}</div>`)}</details>` : null
-                    }</div>`,
-                )}</details>`
-              : null
-          }${active.length ? null : nextPushLine(r)}`,
+          html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${pushRows(r, ctx, active, finished, declined)}${active.length ? null : nextPushLine(r)}`,
         )
       : null}
     ${notesFold(r, plans)}
@@ -320,6 +308,21 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
     ${recovering.length ? html`<div class="jobs">${recovering.map((j) => jobLine(r, j, ctx))}</div>` : null}
     <form class="ask cmd reqask" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory", request: r.id }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="Tell the factory about this request…"></textarea><button class="btn">Send</button></form>
   </div>`;
+}
+
+// The pushes waiting for you, then those running, then the latest finished ones, the others a click away; after them
+// all, those declined or withdrawn, folded, a line each until hovered.
+const FINISHED_SHOWN = 5;
+function pushRows(r: RequestState, ctx: RenderContext, active: PushView[], finished: PushView[], declined: PushView[]): Html | null {
+  const shown = [...active, ...finished.slice(0, FINISHED_SHOWN)];
+  const rest = finished.slice(FINISHED_SHOWN);
+  const gone = declined.length
+    ? html`<details class="fold declined" data-fold="declined-pushes"><summary>${declined.length} declined or withdrawn</summary>${foldContent(r, ctx, "declined-pushes", () => html`<div class="rows compact-rows">${declined.map((p) => pushRowOf(r, p, ctx))}</div>`)}</details>`
+    : null;
+  if (!shown.length && !gone) return null;
+  return html`${shown.length ? html`<div class="rows">${shown.map((p) => pushRowOf(r, p, ctx))}</div>` : null}${
+    rest.length ? html`<details class="fold rest" data-fold="finished-rest"><summary>+${rest.length} more</summary><div class="rows">${rest.map((p) => pushRowOf(r, p, ctx))}</div>${gone}</details>` : gone
+  }`;
 }
 
 // route-request fills every field, most of them often empty.
