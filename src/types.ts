@@ -98,6 +98,7 @@ export interface FailureGroup {
   taskIds?: string[];
   late?: string[]; // messages of groups merged in after its author started: it's told about them
   task?: string; // an item that isn't a test failure (add-item): what to do, message its title; tests, those it names
+  foundOn?: PushId; // the try push whose failures (its triage) made it
 }
 
 export interface BugDraft {

@@ -2006,7 +2006,7 @@ class Planner {
       if (this.elsewhere(c.test)) continue;
       const key = c.cause?.trim() ? `cause:${c.cause.trim()}` : `test:${c.test}`;
       const g = groups.get(key);
-      if (!g) groups.set(key, { message: c.evidence.slice(0, 300), tests: [c.test], configs: c.config ? [c.config] : [], ...(c.taskId ? { taskIds: [c.taskId] } : {}) });
+      if (!g) groups.set(key, { message: c.evidence.slice(0, 300), tests: [c.test], configs: c.config ? [c.config] : [], ...(c.taskId ? { taskIds: [c.taskId] } : {}), foundOn: push });
       else {
         g.tests.push(c.test);
         if (c.config && !g.configs.includes(c.config)) g.configs.push(c.config);
@@ -3977,9 +3977,49 @@ class Planner {
     return { branch: o.branch, shas: [...o.shas, ...debug] };
   }
 
+  // The DEBUG commits every push of the request carries: its own (config debugCommits), and those of a push whose
+  // failures made work items (foundDebugCommits).
   private requestDebugCommits(): string[] {
     const d = this.s.config.debugCommits;
-    return Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : [];
+    const own = Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : [];
+    return [...own, ...this.foundDebugCommits().filter((c) => !own.includes(c))];
+  }
+
+  // The DEBUG commits (a work item's author asked try to run them) of a push whose failures made work items still open:
+  // what made those tests fail, which their fixes are verified under. Until a push that carries them ends with none of
+  // those tests failing.
+  private foundDebugMemo?: string[];
+  private foundDebugCommits(): string[] {
+    return (this.foundDebugMemo ??= this.findFoundDebugCommits());
+  }
+
+  private findFoundDebugCommits(): string[] {
+    const carried = (p: PushView) => {
+      const d = this.view.byKey.get(`dry-run:${p.id}`)?.find(succeeded);
+      return d ? this.out<DryRunResult>(d).commits : [];
+    };
+    const asked = new Set(
+      this.view.jobs
+        .filter((j) => j.purpose.what === "author" && succeeded(j))
+        .flatMap((j) => {
+          const r = this.rep<Partial<InvestigateReport>>(j);
+          return r.state === "needs a try repro" ? [...(r.tryCommits ?? []), ...(r.commits ?? [])] : [];
+        }),
+    );
+    const out: string[] = [];
+    const pushes = Object.values(this.s.pushes).filter((p) => p.rev);
+    for (const p of pushes) {
+      const tests = Object.values(this.s.items)
+        .filter((i) => i.group.foundOn === p.id && !["left as-is", "handed back", "taken over"].includes(i.state))
+        .flatMap((i) => i.group.tests);
+      if (!tests.length) continue;
+      const debug = carried(p).filter((c) => [...asked].some((a) => c.startsWith(a) || a.startsWith(c)));
+      if (!debug.length) continue;
+      const has = (q: PushView) => debug.every((c) => carried(q).some((x) => x.startsWith(c) || c.startsWith(x)));
+      if (pushes.some((q) => q !== p && q.result !== undefined && has(q) && !(q.failing ?? []).some((f) => tests.includes(f.test)))) continue;
+      for (const c of debug) if (!out.includes(c)) out.push(c);
+    }
+    return out;
   }
 
   private tryBranch(info: StackInfo, base: string, e: string): { branch: string } | undefined {

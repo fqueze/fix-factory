@@ -2559,6 +2559,37 @@ describe("4b. try repro", () => {
     assert.deepEqual(only.plan(keyOf(only, "try-branch:root:")).cli?.args.slice(-1), [sha("9")]);
   });
 
+  it("pushes the stack with the DEBUG commits of a push whose failures made its open work items, until a push with them shows those tests passing", () => {
+    const debug = sha("9");
+    const carried = (sc: Scenario, push: string, commits: string[]) => {
+      sc.add({ type: "job-started", request: ID, job: `j-dry-${push}`, kind: "script", name: "try.ts dry-run", cwd: "/wt/x", purpose: { key: `dry-run:${push}`, what: "dry-run", push } } as EventInput);
+      sc.outputs.set(`j-dry-${push}`, JSON.stringify({ command: [], taskCount: 1, tasks: [], tryTaskConfig: {}, commits, warnings: [] }));
+      sc.add({ type: "job-finished", request: ID, job: `j-dry-${push}`, exitCode: 0 } as EventInput);
+    };
+    const found = (verified: boolean) =>
+      stacked(undefined, undefined, (sc) => {
+        // The author of a work item since closed asked try to run its DEBUG commit; the request's push had it, and showed
+        // test_a failing.
+        sc.add({ type: "job-started", request: ID, job: "j-disc", kind: "agent", name: "investigate", item: "i-disc", cwd: "/wt/x", purpose: { key: "author:i-disc:initial", what: "author", item: "i-disc" } } as EventInput);
+        sc.reports.set("j-disc", { state: "needs a try repro", commits: [debug], tryCommits: [debug] });
+        sc.add({ type: "job-finished", request: ID, job: "j-disc", exitCode: 0 } as EventInput);
+        carried(sc, "initial", [debug]);
+        sc.add({ type: "item-group", request: ID, item: "i-test-a", group: { ...sc.state().items["i-test-a"].group, foundOn: "initial" } });
+        if (!verified) return;
+        // A push with it since, test_a passing.
+        sc.add({ type: "try-planned", request: ID, push: "verify-1", purpose: "p", command: ["./mach", "try"] });
+        carried(sc, "verify-1", [sha("1"), debug]);
+        sc.add({ type: "try-pushed", request: ID, push: "verify-1", rev: "v1", url: "u" });
+        sc.add({ type: "try-finished", request: ID, push: "verify-1", result: "green", summary: "green" });
+        for (const k of ["watch:verify-1", "try-table:verify-1:final"]) sc.add({ type: "job-started", request: ID, job: `j-${k}`, kind: "script", name: k, cwd: "/wt/x", purpose: { key: k, what: k.split(":")[0] } } as EventInput);
+      });
+    const branch = (sc: Scenario) => sc.view().jobs.find((j) => j.purpose.key.startsWith("try-branch:root:"));
+    assert.ok(found(false).state().pushes.initial.rev, "the request's push was made");
+    const sc = found(false);
+    assert.deepEqual(sc.plan(branch(sc)!.purpose.key).cli?.args.slice(-1), [debug]);
+    assert.equal(branch(found(true)), undefined, "the stack alone");
+  });
+
   it("a push commit that conflicts on top of the stack (central changed its lines since) goes to resolve-conflict, then the rest is assembled; one it can't resolve asks you", () => {
     const sc = stacked(undefined, { tryWith: "164da8583219" });
     sc.complete("try-with:164da8583219", { output: { branch: `${ID}-try-with`, shas: [sha("7"), sha("8")] } });
