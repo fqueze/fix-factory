@@ -27,7 +27,7 @@ import { fingerprinter } from "../lib/fingerprint.ts";
 import { filedBugs, matchFiledBugs, settledKeys, type FiledBug, type PendingDraft } from "./bug-match.ts";
 import { AGENT_FILE_CSP, AGENT_FILES, agentFilePath, itemFilePath, renderAgentFile, type AgentFile } from "./agent-files.ts";
 import { pushTasks } from "./pages/tasks.ts";
-import type { DryRunResult } from "../cli/try.ts";
+import { defaultDeps, fetchJobs, fetchPush, type DryRunResult, type TreeherderJob } from "../cli/try.ts";
 import { dryRunJobs, type TryJob } from "../cli/task-set.ts";
 import { pageCommandId, type CommandInput } from "../state/commands.ts";
 import type { CommandSink, StateSource } from "./state-source.ts";
@@ -44,6 +44,7 @@ export interface ServerOptions {
   claudeProfiler?: string | null; // its main module, null when not installed; the factory's own by default
   mozbuildStateDir?: string; // where mach caches try task sets; $MOZBUILD_STATE_PATH or ~/.mozbuild by default
   fetch?: typeof fetch; // for Bugzilla, the bugs you filed; the global fetch by default
+  treeherderJobs?: (rev: string) => Promise<TreeherderJob[]>; // a try push's runs; read from Treeherder by default
   shell?: string; // the shell moz-phab runs in, interactive ($SHELL by default)
 }
 
@@ -104,6 +105,27 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   // The jobs of dry runs that didn't record them, by dry run job: reading a task set takes a while.
   const pushJobs = new Map<string, TryJob[] | undefined>();
   const pushCommits = new Map<string, { sha: string; subject: string }[]>();
+  // A made push's runs on Treeherder, read when its jobs are shown: again after 30 s while it runs, never once it ended.
+  const pushRuns = new Map<string, { at: number; final: boolean; runs: Promise<TreeherderJob[]> }>();
+  const readRuns =
+    opts.treeherderJobs ??
+    (async (rev: string) => {
+      const deps = defaultDeps();
+      const push = await fetchPush(deps, rev);
+      return push ? fetchJobs(deps, push.id) : [];
+    });
+  const runsOf = async (p: PushView): Promise<TreeherderJob[] | undefined> => {
+    const cached = pushRuns.get(p.rev!);
+    const now = Date.now();
+    if (!cached || (!cached.final && now - cached.at > 30_000)) pushRuns.set(p.rev!, { at: now, final: p.result !== undefined, runs: readRuns(p.rev!) });
+    try {
+      return await pushRuns.get(p.rev!)!.runs;
+    } catch {
+      // Unreadable now: the jobs show uncoloured, and the next look reads them again.
+      pushRuns.delete(p.rev!);
+      return undefined;
+    }
+  };
   // The latest dry run of a push says what it would run and carry.
   function pushDryRun(requestId: string, pushId: string) {
     const request = getRequest(decodeURIComponent(requestId));
@@ -713,7 +735,9 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
         const log = d.commits.length ? spawnSync("git", ["log", "--no-walk=unsorted", "--format=%H%x09%s", ...d.commits], { cwd: dry.cwd, encoding: "utf8" }) : undefined;
         pushCommits.set(dry.job, log?.status === 0 ? log.stdout.split("\n").filter(Boolean).map((l) => ({ sha: l.slice(0, 40), subject: l.slice(41) })) : d.commits.map((sha) => ({ sha, subject: "" })));
       }
-      return send(res, 200, "text/html; charset=utf-8", pushTasks(d, pushCommits.get(dry.job)!).value);
+      const push = getRequest(decodeURIComponent(m[1])).pushes[decodeURIComponent(m[2])];
+      const runs = push.rev ? await runsOf(push) : undefined;
+      return send(res, 200, "text/html; charset=utf-8", pushTasks(d, pushCommits.get(dry.job)!, push.rev && runs ? { rev: push.rev, runs } : undefined).value);
     }
     if ((m = path.match(/^\/requests\/([^/]+)\/items\/([^/]+)\/file$/))) {
       const request = opts.state.getRequest(decodeURIComponent(m[1]));

@@ -1,5 +1,5 @@
 import type { TryJob } from "../../cli/task-set.ts";
-import type { DryRunResult } from "../../cli/try.ts";
+import type { DryRunResult, TreeherderJob } from "../../cli/try.ts";
 import { html, join, type Html } from "../html.ts";
 import { firstOf } from "./common.ts";
 
@@ -119,9 +119,16 @@ export function rowsOf(jobs: TryJob[]): Row[] {
   );
 }
 
+// What a job's run came to, in Treeherder's colours: its result once completed, else its state.
+function runClass(j: TreeherderJob): string {
+  return j.state === "completed" ? (["success", "testfailed", "busted", "exception", "retry", "usercancel"].includes(j.result) ? j.result : "unknown") : j.state === "running" ? "running" : "pending";
+}
+
 // What a planned try push would run, from its dry run, laid out like Treeherder's job view: loaded into its row
 // when you open it. Each task appears once per run; builds are B, or Ba when they become artifact builds.
-export function pushTasks(d: DryRunResult, commits: { sha: string; subject: string }[] = d.commits.map((sha) => ({ sha, subject: "" }))): Html {
+// Once made, Treeherder's runs of it (rev, runs): each run coloured by its result, linked to it there; those not
+// scheduled yet stay plain.
+export function pushTasks(d: DryRunResult, commits: { sha: string; subject: string }[] = d.commits.map((sha) => ({ sha, subject: "" })), made?: { rev: string; runs: TreeherderJob[] }): Html {
   const config = d.tryTaskConfig;
   const artifact = config["use-artifact-builds"] === true;
   const rebuild = (config.rebuild as number | Record<string, number> | undefined) ?? 1;
@@ -130,9 +137,15 @@ export function pushTasks(d: DryRunResult, commits: { sha: string; subject: stri
   const builds = new Set(jobs.map((j) => j.build));
   const runsOf = (j: TryJob) => (builds.has(j.label) ? 1 : typeof rebuild === "number" ? rebuild : (rebuild[j.label] ?? rebuild[j.label.replace(/-\d+$/, "-*")] ?? 1));
   const symbol = (j: TryJob) => (artifact && j.artifact ? `${j.symbol}a` : j.symbol);
+  const runs = new Map<string, TreeherderJob[]>();
+  for (const r of [...(made?.runs ?? [])].sort((a, b) => a.id - b.id)) runs.set(r.job_type_name, [...(runs.get(r.job_type_name) ?? []), r]);
   const jobHtml = (j: TryJob) => {
-    const s = html`<span class="job" title="${j.label}${artifact && j.artifact ? " (artifact build)" : ""}">${symbol(j)}</span>`;
-    return join(Array.from({ length: runsOf(j) }, () => s), " ");
+    const title = `${j.label}${artifact && j.artifact ? " (artifact build)" : ""}`;
+    const s = html`<span class="job" title="${title}">${symbol(j)}</span>`;
+    // Retries are runs too.
+    const these = runs.get(j.label) ?? [];
+    const ran = these.map((r) => html`<a class="job ${runClass(r)}" href="https://treeherder.mozilla.org/jobs?repo=try&amp;revision=${made!.rev}&amp;selectedTaskRun=${r.task_id}.${r.retry_id}" target="_blank" rel="noopener" title="${title}: ${r.state === "completed" ? r.result : r.state}">${symbol(j)}</a>`);
+    return join([...ran, ...Array.from({ length: Math.max(0, runsOf(j) - these.length) }, () => s)], " ");
   };
   const tier = (g: Group) => (g.tier > 1 ? html`<span class="tier">[tier ${g.tier}]</span>` : null);
   // The folders it runs (mach try's test paths, per suite), or all of its suites' tests.

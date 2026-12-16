@@ -799,3 +799,25 @@ table.fails .st { display: inline-block; padding: 0 4px; border-radius: 3px; fon
   .fchip.b-debug { color: #f0b98a; background: #3a2616; }
 }
 table.fails .why { font-size: 12px; }
+
+/* A made push's runs, in Treeherder's colours. */
+a.job { text-decoration: none; }
+a.job:hover { text-decoration: underline; }
+.job.success { color: #2b8a2b; }
+.job.testfailed { color: #dd6602; }
+.job.busted { color: #d01c1c; }
+.job.exception { color: #8a3bd1; }
+.job.retry { color: #1c7cd6; }
+.job.usercancel { color: #d6539f; }
+.job.running { color: #6b6b6b; }
+.job.pending, .job.unknown { color: #aaaaaa; }
+@media (prefers-color-scheme: dark) {
+  .job.success { color: #5cc45c; }
+  .job.testfailed { color: #ff9a4a; }
+  .job.busted { color: #ff6666; }
+  .job.exception { color: #b98af0; }
+  .job.retry { color: #6ab0f5; }
+  .job.usercancel { color: #f08cc8; }
+  .job.running { color: #a0a0a0; }
+  .job.pending, .job.unknown { color: #666666; }
+}

@@ -1,3 +1,4 @@
+import type { TreeherderJob } from "../cli/try.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -17,6 +18,8 @@ const state = new MemoryStateSource(
   Object.fromEntries(fixtures.listRequests().map((r) => [r.id, fixtures.getEvents(r.id)])),
 );
 const sink = new MemoryCommandSink();
+// What Treeherder has of each try revision.
+const treeherderRuns: Record<string, TreeherderJob[]> = {};
 const stateDir = mkdtempSync(join(tmpdir(), "ff-server-test-"));
 const server = createFactoryServer({
   config: {
@@ -37,6 +40,7 @@ const server = createFactoryServer({
   now: () => Date.parse("2026-10-15T09:00:00Z"),
   machineName: "buildbox.corp.example",
   mozbuildStateDir: join(stateDir, "mozbuild"),
+  treeherderJobs: async (rev) => treeherderRuns[rev] ?? [],
 });
 let base = "";
 
@@ -465,6 +469,15 @@ describe("GET /api/requests/:id/pushes/:push/tasks", () => {
     writeFileSync(join(dir, "out.log"), JSON.stringify({ command: ["./mach", "try", "fuzzy"], taskCount: 2, tasks: ["test-b", "test-a"], tryTaskConfig: {}, commits: [], warnings: ["2 labels are chunk patterns"] }));
     const page = await (await fetch(`${base}/api/requests/${ID}/pushes/unskip/tasks`)).text();
     assert.match(page, /<th>Other <span class="btype">opt<\/span><\/th><td><span class="job" title="test-a">test-a<\/span> <span class="job" title="test-b">test-b<\/span>/);
+    // Made: each run in Treeherder's colours, a retry a run too, linked to it there; one not scheduled yet plain.
+    const run = (id: number, name: string, state: string, result: string, retry = 0) => ({ id, job_type_name: name, state, result, task_id: `T${id}`, retry_id: retry }) as TreeherderJob;
+    treeherderRuns.fed = [run(2, "test-a", "completed", "success"), run(3, "test-b", "running", "unknown", 1), run(1, "test-b", "completed", "retry")];
+    r.pushes.unskip = { ...r.pushes.unskip, rev: "fed" };
+    r.jobs["j-dry"] = { ...r.jobs["j-dry"], job: "j-dry" };
+    state.set(r);
+    const made = await (await fetch(`${base}/api/requests/${ID}/pushes/unskip/tasks`)).text();
+    const a = (id: number, cls: string, title: string, retry = 0) => `<a class="job ${cls}" href="https://treeherder.mozilla.org/jobs?repo=try&amp;revision=fed&amp;selectedTaskRun=T${id}.${retry}" target="_blank" rel="noopener" title="${title}">`;
+    assert.ok(made.includes(`<td>${a(2, "success", "test-a: success")}test-a</a> ${a(1, "retry", "test-b: retry")}test-b</a> ${a(3, "running", "test-b: running", 1)}test-b</a></td>`), made);
     rmSync(dir, { recursive: true, force: true });
   });
 
