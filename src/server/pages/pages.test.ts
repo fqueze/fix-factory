@@ -352,6 +352,11 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.items[item].jobs.push("j-run");
     assert.equal(itemBucket(r, r.items[item], ctx), "working");
     assert.equal(requestProgress(r, ctx).working, before + 1);
+    // One of its patches landed: still counted landed while it works on the other (a review comment on it).
+    const landed = requestProgress(r, ctx).landed;
+    r.patches[`${patch.id}-2`].review = { ...r.patches[`${patch.id}-2`].review!, status: "published" };
+    assert.equal(requestProgress(r, ctx).landed, landed + 1);
+    assert.equal(requestProgress(r, ctx).working, before + 1);
   });
   it("4. investigate and fix: a request whose only ⚑ is its own says on its line what it is, its box being at the bottom", () => {
     const r = structuredClone(get("r-20261013-tab-failures"));

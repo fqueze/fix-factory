@@ -294,7 +294,10 @@ export function requestProgress(r: RequestState, ctx: RenderContext, counted?: P
     }
     // Working counts items, as what runs is listed by item; the other buckets count its patches.
     if (!patches.length || b !== "ready") {
-      count(b, b === "working" ? 1 : Math.max(1, patches.length), { item: i });
+      // Those of its patches that landed stay counted, whatever it's doing about the others (a review comment on one).
+      const landed = b === "landed" ? [] : patches.filter((x) => x.review?.status === "published");
+      for (const x of landed) count("landed", 1, { item: i, patch: x });
+      count(b, b === "working" ? 1 : Math.max(1, patches.length - landed.length), { item: i });
       continue;
     }
     for (const x of patches) count(x.review?.status === "published" ? "landed" : isLandable(r, x) ? "landable" : x.revision !== undefined ? "submitted" : reviewStatus(x, ctx.fingerprint) === "approved" ? "ready" : "to review", 1, { item: i, patch: x });
