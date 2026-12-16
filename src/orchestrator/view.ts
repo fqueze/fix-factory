@@ -37,6 +37,7 @@ export interface View {
   askedAt: number[]; // when each verify-asked was, in the order of RequestState.verifyAsked (ms)
   executed: Set<string>; // command ids with a command-executed event: commands run at least once
   dismissed: Map<string, number>; // needs-user keys you dismissed → when (ms)
+  factoryCleared: Map<string, number>; // needs-user keys the factory cleared itself → when it last did (ms)
   flagPatch: Map<string, string>; // needs-user key → the patch it's about
 }
 
@@ -61,6 +62,7 @@ export function viewBuilder(): { apply(events: readonly Event[]): void; view: Vi
     askedAt: [],
     executed: new Set(),
     dismissed: new Map(),
+    factoryCleared: new Map(),
     flagPatch: new Map(),
   };
   const byJob = new Map<JobId, JobRecord>();
@@ -96,6 +98,7 @@ export function viewBuilder(): { apply(events: readonly Event[]): void; view: Vi
         case "user-done":
           v.done.add(e.key);
           if (!e.byFactory) v.dismissed.set(e.key, Date.parse(e.t));
+          else v.factoryCleared.set(e.key, Date.parse(e.t));
           break;
         case "verify-asked":
           v.askedAt.push(Date.parse(e.t));

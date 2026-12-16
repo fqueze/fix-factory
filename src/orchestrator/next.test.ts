@@ -7871,6 +7871,13 @@ describe("10. landing", () => {
     assert.equal(flag.action, "Stack reordered: 1 landable patch moved to the bottom");
     assert.equal(flag.detail, "Run moz-phab reorg so Phabricator has the new order (1 soft dependency adapted).");
     assert.equal(flag.stack, "root");
+    // Cleared by the factory meanwhile (a patch back in review for a while), the same order again: asked again.
+    sc.add({ type: "user-done", request: ID, key: flag.key, byFactory: true });
+    sc.settle();
+    const again = sc.state().needsUser.filter((n) => n.key.startsWith("land:root:"));
+    assert.equal(again.length, 1);
+    assert.match(again[0].key, new RegExp(`^${flag.key}:again-\\d+$`));
+    assert.equal(again[0].action, flag.action);
 
     sc.now += 3 * HOUR;
     sc.settle();

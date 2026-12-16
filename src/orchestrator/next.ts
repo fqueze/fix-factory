@@ -5970,7 +5970,7 @@ class Planner {
       // Those not submitted yet aren't on Phabricator: above the others, they're for moz-phab submit, not reorg.
       const sent = st.order.filter((pid) => this.s.patches[pid]?.revision !== undefined);
       const phab = this.phabOrder(st) ?? st.submittedOrder?.filter((pid) => sent.includes(pid));
-      if (landKey === asked && (!phab || phab.join() === sent.join())) {
+      if (!landKey.includes(":failed-") && (!phab || phab.join() === sent.join())) {
         this.clear(landKey);
         continue;
       }
@@ -6021,7 +6021,11 @@ class Planner {
 
   // Running a land ⚑'s reorg from the page answers it as it starts; that run failing (no network, say), it's asked again:
   // a new key for each failed run since the first answer, until one succeeds.
-  private reorgAsk(st: StackView, key: string): string {
+  private reorgAsk(st: StackView, asked: string): string {
+    // The same order again after the factory cleared its ⚑ (a patch back in review for a while, then accepted again): a
+    // new question, under a key never raised. Not after you answered it.
+    let key = asked;
+    for (let t = this.view.factoryCleared.get(key); t !== undefined && !this.view.dismissed.has(key); t = this.view.factoryCleared.get(key)) key = `${key}:again-${t}`;
     const answers = [...this.view.dismissed].filter(([k]) => k === key || k.startsWith(`${key}:failed-`)).map(([, t]) => t);
     if (!answers.length) return key;
     const runs = this.view.jobs.filter((j) => j.name === "moz-phab reorg" && j.purpose.stack === st.id && j.end !== undefined && j.startedAt >= Math.min(...answers));
