@@ -498,8 +498,9 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       const r = getRequest(decodeURIComponent(m[1]));
       const fold = decodeURIComponent(m[2]);
       const within = url.searchParams.has("within") ? new Set(url.searchParams.getAll("within")) : undefined;
-      const page = renderRequest(r, { ...ctx(req), openFolds: openedOf(req).folds, onlyFold: fold, ...(within ? { onlyFoldWithin: within } : {}) }, true).value;
-      const cut = /<!--fold-->([^]*?)<!--\/fold-->/.exec(page);
+      const render = (within?: Set<string>) => /<!--fold-->([^]*?)<!--\/fold-->/.exec(renderRequest(r, { ...ctx(req), openFolds: openedOf(req).folds, onlyFold: fold, ...(within ? { onlyFoldWithin: within } : {}) }, true).value);
+      // A page whose script predates sections in "within" names none: the whole request then.
+      const cut = render(within) ?? (within ? render() : null);
       if (!cut) throw new HttpError(404, "no such fold");
       return send(res, 200, "text/html; charset=utf-8", cut[1]);
     }

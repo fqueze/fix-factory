@@ -111,7 +111,10 @@ describe("pages", () => {
     // What the tab asking has open wins over the cookie, which another tab may have written.
     const closedHere = await (await fetch(`${base}/fragments/requests/r-20261005-newtab?open=1`, { headers: { cookie, "x-opened": "" } })).text();
     assert.ok(!closedHere.includes(alone));
-    // Told the folds on the way to it (none here), the same, without rendering the others' contents.
+    // Told the folds and sections on the way to it (its section here), the same, without rendering the others' contents.
+    const section = [...open.slice(0, src.index).matchAll(/<div class="sec [^"]*" data-fold="([^"]+)"/g)].at(-1)![1];
+    assert.equal(await (await fetch(`${base}${src[1]}?within=${section}`)).text(), alone);
+    // Not told its section (a page whose script predates them): the same, from the whole request.
     assert.equal(await (await fetch(`${base}${src[1]}?within=`)).text(), alone);
     assert.equal((await fetch(`${base}/fragments/requests/r-20261005-newtab/folds/nope`)).status, 404);
     assert.match(await (await fetch(`${base}/fragments/strip`)).text(), /id="strip"[^]*disk <b>[\d.]+ [GT]B<\/b> free/);

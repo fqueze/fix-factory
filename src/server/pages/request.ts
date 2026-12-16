@@ -131,7 +131,7 @@ export function requestSummary(r: RequestState): string {
 // it all (client.js), the fold remembered as an open one is.
 function landedSection(r: RequestState, ctx: RenderContext, rows: Html[], cost: { usd: number; running: boolean }, count: { patches: number; items: number }): Html {
   const rest = rows.slice(LANDED_SHOWN);
-  return foldSection(r, ctx, "landed", "landed-section", sectionHead("Landed", count.patches, cost, null, null, patchesOf(count)), html`<div class="landed-rows compact-rows"><div class="rows">${rows.slice(0, LANDED_SHOWN)}</div>${
+  return foldSection(r, ctx, "landed", "landed-section", sectionHead("Landed", count.patches, cost, null, null, patchesOf(count)), () => html`<div class="landed-rows compact-rows"><div class="rows">${rows.slice(0, LANDED_SHOWN)}</div>${
     rest.length ? html`<details class="fold rest" data-fold="landed-rest"><summary>+${rest.length} more</summary><div class="rows">${rest}</div></details>` : null
   }</div>`);
 }
@@ -169,9 +169,15 @@ function askedPush(r: RequestState): Html | null {
 }
 
 // A section open unless you folded it, clicking its heading (client.js): that fold remembered as an open one is.
-function foldSection(r: RequestState, ctx: RenderContext, name: string, cls: string, head: Html, body: Html): Html {
+// Lookups every push row makes for each of its tests, built once per render of a request (a request has thousands of
+// jobs): its author runs by push and item, the items sent each push's failures, its items by test.
+let renderIndexes: { tryRuns?: Map<string, JobView>; routed?: Map<string, Set<ItemId>>; items?: Map<string, ItemView[]> } = {};
+
+function foldSection(r: RequestState, ctx: RenderContext, name: string, cls: string, head: Html, body: () => Html): Html {
   const folded = ctx.openFolds?.get(r.id)?.has(`${name}-folded`) ?? false;
-  return html`<div class="sec ${cls}${folded ? " folded" : null}" data-fold="${name}-folded"><h3 class="sec-head">${head}</h3><div class="sec-body">${body}</div></div>`;
+  // A fold asked for alone, from another section: this one's rows aren't on the way to it.
+  const elsewhere = ctx.onlyFold !== undefined && !ctx.insideFold && ctx.onlyFoldWithin !== undefined && !ctx.onlyFoldWithin.has(`${name}-folded`);
+  return html`<div class="sec ${cls}${folded ? " folded" : null}" data-fold="${name}-folded"><h3 class="sec-head">${head}</h3><div class="sec-body">${elsewhere ? null : body()}</div></div>`;
 }
 
 // A section's heading, Landed's or Closed's: what's in it, how many, and their cost where its rows have theirs.
@@ -200,6 +206,7 @@ function reopen(body: Html, folds: Set<string> | undefined): Html {
 }
 
 export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
+  renderIndexes = {};
   const back = requestUrl(r.id);
   const stacks = liveStacks(r);
   const stacked = new Set(Object.values(r.stacks).flatMap((s) => s.order));
@@ -273,7 +280,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
           "wip-section",
           // One stack: its patches' viewer is for what's in progress (landed ones aren't in it).
           sectionHead("Work in progress", wipCount.patches + patchless, costOf(r, [...new Set(wip.flatMap((x) => (x === undefined ? [] : r.items[x]?.jobs ?? [])))].map((j) => r.jobs[j]), ctx), null, one ? html`<span class="sec-link">${submitControls(r, one, back, ctx, !trySection)}${testPlansPanel(r, one, ctx)}${stackViewerLink(r, one)}</span>` : null, patchesOf(wipCount)),
-          html`${stacks.map((s) => stackSection(r, s, ctx, stacks.length > 1))}
+          () => html`${stacks.map((s) => stackSection(r, s, ctx, stacks.length > 1))}
     ${loose.length ? html`<h3>Patches</h3><div class="rows">${loose.map((p) => patchRow(r, p, ctx))}</div>` : null}
     ${
       // Groups with only DEBUG commits aren't on their way into the stack: those commits ride on top of its next push.
@@ -300,7 +307,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
             html`${tryCheck ? html`<span class="checks sec-check"><span class="bad">${tryCheck.text}</span></span>` : null}${planned.length > 1 ? html`<span class="sec-controls">${approvePushControls(r, planned, back)}</span>` : null}`,
             pushable ? html`<span class="sec-link">${verifyStackButton()}</span>` : null,
           ),
-          html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${pushRows(r, ctx, active, finished, declined)}${active.length ? null : nextPushLine(r)}`,
+          () => html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${pushRows(r, ctx, active, finished, declined)}${active.length ? null : nextPushLine(r)}`,
         )
       : null}
     ${notesFold(r, plans)}
@@ -321,7 +328,7 @@ function pushRows(r: RequestState, ctx: RenderContext, active: PushView[], finis
     : null;
   if (!shown.length && !gone) return null;
   return html`${shown.length ? html`<div class="rows">${shown.map((p) => pushRowOf(r, p, ctx))}</div>` : null}${
-    rest.length ? html`<details class="fold rest" data-fold="finished-rest"><summary>+${rest.length} more</summary><div class="rows">${rest.map((p) => pushRowOf(r, p, ctx))}</div>${gone}</details>` : gone
+    rest.length ? html`<details class="fold rest" data-fold="finished-rest"><summary>+${rest.length} more</summary>${foldContent(r, ctx, "finished-rest", () => html`<div class="rows">${rest.map((p) => pushRowOf(r, p, ctx))}</div>`)}${gone}</details>` : gone
   }`;
 }
 
@@ -1178,7 +1185,7 @@ function findingsSection(r: RequestState, ctx: RenderContext): Html | null {
   };
   const rows = html`<div class="rows">${listed.map(findingRow)}</div>`;
   const about = html`<p class="sub">Its agents came across these while fixing its work items, and left them: they aren't what this request asked for. ${unsent.length ? "“Fix it” makes one a work item of this request; “File a bug” puts one on a bug for someone else; “Make a request” sends all those not sent or dropped yet to a new request, whose agent merges duplicates, leaves out what's fixed elsewhere, and proposes work items for you to accept." : "Each went where its line says."}</p>`;
-  return foldSection(r, ctx, "findings", "findings-section", head, html`${about}${rows}`);
+  return foldSection(r, ctx, "findings", "findings-section", head, () => html`${about}${rows}`);
 }
 
 // A note's subject on one line in bold, the rest when opened, one point per line.
@@ -1833,8 +1840,15 @@ function pushJobs(p: PushView): Html {
 
 // The authors its failures were sent to (those in tests their patches change or fix).
 function routedTo(r: RequestState, p: PushView): ItemView[] {
-  const ids = Object.values(r.jobs).filter((j) => j.purpose?.reason === "try" && new RegExp(`:try:${p.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(:final)?$`).test(j.purpose.key)).map((j) => j.item);
-  return [...new Set(ids)].flatMap((id) => (id && r.items[id] ? [r.items[id]] : []));
+  let byPush = renderIndexes.routed;
+  if (!byPush) {
+    byPush = renderIndexes.routed = new Map();
+    for (const j of Object.values(r.jobs)) {
+      const m = j.purpose?.reason === "try" && j.item !== undefined ? /:try:([^:]+)(:final)?$/.exec(j.purpose.key) : null;
+      if (m) byPush.set(m[1], (byPush.get(m[1]) ?? new Set()).add(j.item!));
+    }
+  }
+  return [...(byPush.get(p.id) ?? [])].flatMap((id) => (r.items[id] ? [r.items[id]] : []));
 }
 
 // A push an author asked for (…-ask-<hash of the run that asked>): its results go back to that author, whose answer
@@ -1895,7 +1909,12 @@ function leftTo(r: RequestState, test: string, item: ItemView | undefined, ctx: 
 
 // A test's latest work item, not one merged into another (closed as left as-is): the one it was merged into.
 function itemOfTest(r: RequestState, test: string): ItemView | undefined {
-  const all = Object.values(r.items).filter((i) => i.group.tests.some((t) => testKey(t) === testKey(test)));
+  let byTest = renderIndexes.items;
+  if (!byTest) {
+    byTest = renderIndexes.items = new Map();
+    for (const i of Object.values(r.items)) for (const k of new Set(i.group.tests.map(testKey))) byTest.set(k, [...(byTest.get(k) ?? []), i]);
+  }
+  const all = byTest.get(testKey(test)) ?? [];
   return all.findLast((i) => i.state !== "left as-is") ?? all.at(-1);
 }
 
@@ -2148,10 +2167,23 @@ function failedNext(r: RequestState, p: PushView, ctx: RenderContext, item: Item
 // What the author of a fix the push carried answered about its failures, or why it wasn't asked.
 function authorAnswer(r: RequestState, p: PushView, item: ItemView): Html | null {
   if (r.followUps?.includes(`${p.id} ${item.id}`)) return html`left as a follow-up by you: it doesn't hold its patch back`;
-  const job = Object.values(r.jobs).findLast((j) => j.item === item.id && j.purpose?.reason === "try" && j.purpose.key.includes(`:try:${p.id}`));
+  const job = tryRunOf(r, p.id, item.id);
   if (!job) return null;
   if (job.endedAt === undefined) return html`<span class="working">its author is looking at it</span>`;
   return html`its author: ${job.said ?? job.outcome ?? job.error ?? "no answer"}`;
+}
+
+// An item's author's latest run about a push's failures ("author:<item>:try:<push>[:…]").
+function tryRunOf(r: RequestState, push: string, item: ItemId): JobView | undefined {
+  let runs = renderIndexes.tryRuns;
+  if (!runs) {
+    runs = renderIndexes.tryRuns = new Map();
+    for (const j of Object.values(r.jobs)) {
+      const at = j.purpose?.reason === "try" && j.item !== undefined ? j.purpose.key.indexOf(":try:") : -1;
+      if (at >= 0) runs.set(`${j.purpose!.key.slice(at + 5).split(":")[0]} ${j.item}`, j);
+    }
+  }
+  return runs.get(`${push} ${item}`);
 }
 
 // A failure triage pinned on a patch: its author's run for this push, or why there's none.
@@ -2159,7 +2191,7 @@ function blamedNext(r: RequestState, p: PushView, pids: PatchId[]): Html {
   return join(
     pids.map((pid) => {
       const item = r.patches[pid]?.item;
-      const job = Object.values(r.jobs).findLast((j) => j.item === item && j.purpose?.reason === "try" && j.purpose.key.includes(`:try:${p.id}`));
+      const job = item && tryRunOf(r, p.id, item);
       const t = r.tryNeeded?.[pid];
       if (item && r.followUps?.includes(`${p.id} ${item}`)) return html`left as a follow-up by you: it doesn't hold its patch back`;
       // Not worth a fix now (a test too slow in chaos mode…): it neither goes to its author nor holds its patch back.
