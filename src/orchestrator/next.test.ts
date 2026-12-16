@@ -7969,6 +7969,18 @@ describe("10. landing: a dependency outside the stack", () => {
     sc.settle();
     assert.deepEqual(sc.state().patches["p-test-b"].deps, []);
   });
+  it("is met once the patch it names landed, and removed for good", () => {
+    const sc = inReview();
+    const { deps: _d, review: _r, replyDrafts: _rd, id: _id, ...fields } = sc.state().patches["p-test-a"];
+    sc.add({ type: "patch", request: ID, patch: "p-landed", ...fields, sha: sha("9"), revision: 99 });
+    sc.add({ type: "review-status", request: ID, patch: "p-landed", revision: 99, status: "published", reviewers: [{ name: "smaug", status: "accepted" }], comments: [] });
+    sc.add({ type: "dep", request: ID, dep: { patch: "p-test-b", needs: "p-landed", kind: "hard", reason: "r", source: "reviewer" } });
+    sc.complete("poll:0", { output: polled("accepted") });
+    sc.settle();
+    const input = JSON.parse(sc.plan(landingOrderKey(sc)).files![0].content);
+    assert.deepEqual(input.deps, []);
+    assert.deepEqual(sc.state().patches["p-test-b"].deps, []);
+  });
 });
 
 describe("10. landing: one fix's patches", () => {

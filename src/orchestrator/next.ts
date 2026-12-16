@@ -5833,7 +5833,13 @@ class Planner {
     for (const st of this.liveStacks()) {
       // Before the landing step, only those on Phabricator: another may be on its way to try.
       if (early && !st.order.some((pid) => this.s.patches[pid]?.revision !== undefined)) continue;
-      const ps = st.order.map((pid) => this.s.patches[pid]);
+      // A hard dep on a patch outside the stack that landed (Lando put it on autoland) is met, for good.
+      const metHere = (d: Dep) => d.kind === "hard" && !st.order.includes(d.needs) && this.s.patches[d.needs] !== undefined && landed(this.s.patches[d.needs]);
+      const ps = st.order.map((pid) => {
+        const p = this.s.patches[pid];
+        for (const d of p.deps.filter(metHere)) this.event(this.ev("dep-removed", { patch: pid, needs: d.needs, final: true }));
+        return { ...p, deps: p.deps.filter((d) => !metHere(d)) };
+      });
       // What makes patches landable, not their order or shas: the reorder below changes those. And the ordering's rules:
       // a stack ordered by earlier ones is ordered again (fixes-v1: one fix's patches together; met-v1: deps outside it that
       // landed).
