@@ -5115,8 +5115,11 @@ class Planner {
       const raised = this.view.raised.get(n.key) ?? Infinity;
       if (diff ? Date.parse(diff.created) > raised : lastPoll && lastPoll.startedAt > raised) this.clear(n.key);
     }
-    // Abandoned on Phabricator: done.
-    for (const n of this.s.needsUser) if (n.key.startsWith("abandon:") && n.patch !== undefined && this.s.patches[n.patch]?.review?.status === "abandoned") this.clear(n.key);
+    // Abandoned on Phabricator: done. Back in its author's fix (a report that had left it out, corrected): it stays.
+    for (const n of this.s.needsUser) {
+      const p = n.key.startsWith("abandon:") && n.patch !== undefined ? this.s.patches[n.patch] : undefined;
+      if (p && (p.review?.status === "abandoned" || !droppedPatch(this.s, p))) this.clear(n.key);
+    }
     // Landed: nothing left to resubmit or reply to.
     for (const n of this.s.needsUser) {
       if (n.patch !== undefined && /^(resubmit|reply):/.test(n.key) && this.s.patches[n.patch]?.review?.status === "published") this.clear(n.key);
@@ -5458,7 +5461,8 @@ class Planner {
     // patches rewritten, it waits for review again).
     const ready = items.filter((i) => i.state === "reviewed" || i.state === "waiting for review").flatMap((i) => this.ownPatches(i));
     return {
-      fresh: ready.filter((p) => !stacked.has(p.id) && p.revision === undefined),
+      // And a submitted one back in its author's fix after leaving the stack (a report that had left it out, corrected).
+      fresh: ready.filter((p) => !stacked.has(p.id) && (p.revision === undefined || p.review?.status !== "abandoned")),
       // One of the stack's not submitted yet that its author changed since (your comments on it answered): its commit is
       // its author's again, until the rewrite puts it in the stack.
       amended: ready.filter((p) => st.order.includes(p.id) && p.revision === undefined && p.worktree !== st.worktree),
@@ -5611,8 +5615,10 @@ class Planner {
       };
       // The new patches, reviewed with the stack first: one doing what a patch of the stack, or another new one, does
       // already goes back to its author, rather than conflicting on top of the stack, one rewrite at a time.
-      if (fresh.length) {
-        const review = this.wantAgent(`review-new:${st.id}:${h}`, "review-stack", "review-new-patches", { base: st.base ?? this.config.baseRef, branch: st.branch, worktree: st.worktree, shas: fresh.map((p) => p.sha).join(" ") }, {
+      // Not those back in it: they were reviewed and submitted.
+      const unreviewed = fresh.filter((p) => p.revision === undefined);
+      if (unreviewed.length) {
+        const review = this.wantAgent(`review-new:${st.id}:${h}`, "review-stack", "review-new-patches", { base: st.base ?? this.config.baseRef, branch: st.branch, worktree: st.worktree, shas: unreviewed.map((p) => p.sha).join(" ") }, {
           cwd: st.worktree,
           purpose: { stack: st.id },
         });

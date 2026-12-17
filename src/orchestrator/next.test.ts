@@ -5408,6 +5408,46 @@ describe("10. an author dropping a patch of its fix", () => {
     assert.ok(sc.open().includes("abandon:p-test-b"), "until you abandon it");
     assert.ok(!sc.open().includes("resubmit:root:phab-1:x"));
   });
+
+  it("takes a dropped patch back into the stack, below the others of its fix, once a corrected report has it again, and asks no abandon", () => {
+    const sc = backedOutAndAsked();
+    command(sc, { cmd: "comment-fix", patch: "p-test-b", text: "Abandon the test fix" });
+    const drop = sc.view().jobs.findLast((j) => j.purpose.key.startsWith("author:i-test-b:comment:"))!.purpose.key;
+    const dropJob = sc.complete(drop, { report: fixed([sha("c")]) });
+    sc.settle();
+    sc.complete(`import:${dropJob}`, { output: imported(sha("c"), "Bug 23 - Fix the product race, r=smaug.", ["a/b.mjs"], 23) });
+    for (let i = 0; i < 4; i++)
+      for (const k of sc.settle()) {
+        if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
+        else if (k.startsWith("lint")) sc.complete(k, { output: lintOk });
+        else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+      }
+    assert.ok(sc.open().includes("abandon:p-test-b") && !sc.state().stacks.root.order.includes("p-test-b"));
+    // Its report had left out the test fix, still on its commit: corrected, it has both again.
+    command(sc, { cmd: "comment-fix", patch: "p-test-b-2", text: "Report the test fix too" });
+    const back = sc.view().jobs.findLast((j) => j.purpose.key.startsWith("author:i-test-b:comment:"))!.purpose.key;
+    const backJob = sc.complete(back, { report: fixed([sha("6"), sha("c")]) });
+    sc.settle();
+    sc.complete(`import:${backJob}`, {
+      output: [
+        { ...imported(sha("6"), "Bug 22 - Fix test_b, r=smaug.", ["a/test_b.js"], 22)[0], revision: 100 },
+        ...imported(sha("c"), "Bug 23 - Fix the product race, r=smaug.", ["a/b.mjs"], 23),
+      ],
+    });
+    let append: string | undefined;
+    for (let i = 0; i < 6 && !append; i++)
+      for (const k of sc.settle()) {
+        if (k.startsWith("msg:")) sc.complete(k, { output: "m" });
+        else if (k.startsWith("lint")) sc.complete(k, { output: lintOk });
+        else if (k.startsWith("review:")) sc.complete(k, { report: ok });
+        else if (k.startsWith("append:")) append = k;
+      }
+    assert.ok(!sc.open().includes("abandon:p-test-b"), "its abandon asks nothing anymore");
+    assert.ok(append, "the stack takes it back");
+    assert.ok(!sc.view().jobs.some((j) => j.purpose.key.startsWith("review-new:") && j.startedAt > sc.view().jobs.find((x) => x.purpose.key === back)!.startedAt), "without reviewing it again");
+    const order = Object.values(sc.view().jobs.find((j) => j.purpose.key === append)!.purpose.patches!);
+    assert.ok(order.indexOf("p-test-b") < order.indexOf("p-test-b-2"), "below the other patch of its fix");
+  });
 });
 
 describe("10. done", () => {
