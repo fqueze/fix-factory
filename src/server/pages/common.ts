@@ -274,7 +274,7 @@ export function submitChecks(r: RequestState, s: StackView, ctx: Pick<RenderCont
   const noBug = patches.filter((p) => !hasBug(p)).length;
   // The stack's verification pushes that were made: not the initial, un-skip or repro pushes, nor another stack's,
   // nor those declined.
-  const otherStack = (p: PushView) => Object.values(r.jobs).some((j) => j.purpose?.push === p.id && j.purpose.stack !== undefined && j.purpose.stack !== s.id);
+  const otherStack = (p: PushView) => jobsOf(r).push(p.id).some((j) => j.purpose?.stack !== undefined && j.purpose.stack !== s.id);
   const pushes = Object.values(r.pushes).filter((p) => p.rev && !/^(initial|unskip|repro-|debug-)/.test(p.id) && !otherStack(p));
   const tryDone = pushes.length > 0 && pushes.every((p) => p.result === "green");
   const waiting = unapproved(patches, ctx.fingerprint).length;
@@ -499,7 +499,7 @@ export function jobCost(r: RequestState, j: JobView, ctx?: RenderContext): { usd
   if (j.costUsd !== undefined || j.endedAt !== undefined || j.kind !== "agent") return { usd: j.costUsd ?? 0, running: false };
   const session = ctx?.sessionCost?.(j);
   if (session === undefined) return { usd: 0, running: false };
-  const earlier = Object.values(r.jobs).filter((x) => x.sessionId === j.sessionId && x.job !== j.job).reduce((sum, x) => sum + (x.costUsd ?? 0), 0);
+  const earlier = jobsOf(r).all.filter((x) => x.sessionId === j.sessionId && x.job !== j.job).reduce((sum, x) => sum + (x.costUsd ?? 0), 0);
   return { usd: Math.max(0, session - earlier), running: true };
 }
 
@@ -514,7 +514,7 @@ export function shownCost(c: { usd: number; running: boolean }): string {
 }
 
 export function requestCost(r: RequestState, ctx?: RenderContext): number {
-  return costOf(r, Object.values(r.jobs), ctx).usd;
+  return costOf(r, jobsOf(r).all, ctx).usd;
 }
 
 // Test paths are long and share the request's folder: show what follows it.
@@ -679,6 +679,52 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 // Hidden fields of a command form: the command's JSON, and where to come back to
 // when the page is used without its script.
+// What a render works out once for a state and asks again for each row (thousands of jobs, a hundred rows): kept while
+// renderScope's function runs, as states don't change during it; outside one, worked out each time (a state may change
+// between renders).
+let scope: WeakMap<RequestState, Map<string, unknown>> | undefined;
+export function renderScope<T>(fn: () => T): T {
+  if (scope) return fn();
+  scope = new WeakMap();
+  try {
+    return fn();
+  } finally {
+    scope = undefined;
+  }
+}
+export function scoped<T>(r: RequestState, key: string, make: () => T): T {
+  if (!scope) return make();
+  let m = scope.get(r);
+  if (!m) scope.set(r, (m = new Map()));
+  if (!m.has(key)) m.set(key, make());
+  return m.get(key) as T;
+}
+
+// The request's jobs, in their order, and those of each patch, push and item (purpose.patch, purpose.push, item).
+interface JobIndex {
+  all: JobView[];
+  patch(id: string): JobView[];
+  push(id: string): JobView[];
+  item(id: string | undefined): JobView[];
+}
+export function jobsOf(r: RequestState): JobIndex {
+  return scoped(r, "jobs", () => {
+    const all = Object.values(r.jobs);
+    const by = (key: (j: JobView) => string | undefined) => {
+      const m = new Map<string, JobView[]>();
+      for (const j of all) {
+        const k = key(j);
+        if (k === undefined) continue;
+        const l = m.get(k);
+        if (l) l.push(j);
+        else m.set(k, [j]);
+      }
+      return (id: string | undefined) => (id === undefined ? [] : (m.get(id) ?? []));
+    };
+    return { all, patch: by((j) => j.purpose?.patch), push: by((j) => j.purpose?.push), item: by((j) => j.item) };
+  });
+}
+
 // A fold's contents: rendered when it's open, or asked for alone (marked, for the server to cut out); otherwise a
 // placeholder client.js fills when it opens. A closed fold's contents are most of a request's page.
 export function foldContent(r: RequestState, ctx: RenderContext, fold: string, content: () => Html): Html {

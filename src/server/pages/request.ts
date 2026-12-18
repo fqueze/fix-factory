@@ -69,10 +69,17 @@ import {
   itemFileLink,
   firstOf,
   submitChecks,
+  jobsOf,
+  renderScope,
+  scoped,
 } from "./common.ts";
 
 // One line per request; the body only when expanded, so the overview stays small.
 export function renderRequest(r: RequestState, ctx: RenderContext, open = ctx.open?.includes(r.id) ?? false): Html {
+  return renderScope(() => renderRequestIn(r, ctx, open));
+}
+
+function renderRequestIn(r: RequestState, ctx: RenderContext, open: boolean): Html {
   const needs = needsYou(r);
   const cost = requestCost(r, ctx);
   const summary = requestSummary(r);
@@ -108,7 +115,7 @@ export function requestSummary(r: RequestState): string {
     parts.push(keys.length ? `config: ${keys.join(", ")}` : "turning the request into a config");
   }
   // Polling Phabricator is said in its ⋯ menu.
-  const own = Object.values(r.jobs).filter((j) => j.item === undefined && j.endedAt === undefined && j.purpose?.push === undefined && j.name !== "phab.ts poll");
+  const own = jobsOf(r).all.filter((j) => j.item === undefined && j.endedAt === undefined && j.purpose?.push === undefined && j.name !== "phab.ts poll");
   parts.push(...new Set(own.map((j) => jobLabel(j.name))));
   // Once submitted, its progress says where its revisions stand, not try.
   const submitted = Object.values(r.patches).some((p) => p.revision !== undefined && !isDropped(r, p));
@@ -154,7 +161,7 @@ function askedPush(r: RequestState): Html | null {
   const asksYou = (i: ItemView) => r.needsUser.some((n) => n.item === i.id && (n.key.startsWith("question:") || n.key.startsWith("disagrees:") || n.key.startsWith("approve-push:")));
   const waiting = Object.values(r.items).filter((i) => stacked.has(i.id) && !SETTLED.includes(i.state) && !asksYou(i));
   const why = (i: ItemView) => r.needsUser.find((n) => n.item === i.id)?.action.toLowerCase() ?? i.state;
-  const running = Object.values(r.jobs).filter((j) => j.endedAt === undefined);
+  const running = jobsOf(r).all.filter((j) => j.endedAt === undefined);
   // Its items' own pushes, still being planned (their jobs name the item, not the stack).
   const theirsPlanned = [...new Set(running.filter((j) => j.item !== undefined && stacked.has(j.item) && (j.purpose?.push !== undefined || /^(plan|try-branch):(asked|debug)/.test(j.purpose?.key ?? ""))).map((j) => j.item!))];
   const planning = running.some((j) => j.item === undefined && (j.purpose?.stack !== undefined || j.purpose?.push !== undefined));
@@ -264,7 +271,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
   const plans = r.recoveryPlans.filter((p) => !shownPlans.has(p));
   // What you told the factory in the box below is worked on right above it; the request's other running jobs are
   // said on its Tasks line.
-  const recovering = Object.values(r.jobs).filter((j) => j.item === undefined && j.endedAt === undefined && j.name === "recover");
+  const recovering = jobsOf(r).all.filter((j) => j.item === undefined && j.endedAt === undefined && j.name === "recover");
   // Under the prompt, before the body: what your request said, the request it was split from or into, its meta bug.
   const top = [textLine(r), configLine(r), splitLine(r), r.metaBug && !(hasBug(r.metaBug) && (stacks.length || landed.length)) ? metaBugLine(r, back, ctx) : stacks.length ? optionalMetaBug(r, stacks, ctx) : null].filter((x) => x !== null);
   // One stack: Push to try… and how try stands on the Try pushes heading, its moz-phab button on Work in progress's.
@@ -466,7 +473,7 @@ function stackMenu(r: RequestState, s: StackView, ctx: RenderContext): Html | nu
 
 // When Phabricator was last read, and the button to read it now; "checking" while it's read.
 function phabCheck(r: RequestState, ctx: RenderContext): Html {
-  const polls = Object.values(r.jobs).filter((j) => j.name === "phab.ts poll");
+  const polls = jobsOf(r).all.filter((j) => j.name === "phab.ts poll");
   const checking = polls.some((j) => j.endedAt === undefined);
   // Rarely needed: in a ⋯ menu, which stays where it is while Phabricator is read.
   const last = polls.filter((j) => j.exitCode === 0).map((j) => j.endedAt!).sort().at(-1);
@@ -488,7 +495,7 @@ function optionalMetaBug(r: RequestState, stacks: StackView[], ctx: RenderContex
   // box once written.
   if (r.metaBug || r.kind === "burndown") return null;
   const lead = stacks.some((s) => stackNeedsMetaBug(stackPatches(r, s))) ? "This stack needs a meta bug, for its annotation patches" : "A meta bug is optional here";
-  const drafting = Object.values(r.jobs).some((j) => j.name === "write-meta-bug" && j.endedAt === undefined);
+  const drafting = jobsOf(r).all.some((j) => j.name === "write-meta-bug" && j.endedAt === undefined);
   // Asked, it's drafted from the stack once its items are done: until then, what it waits for.
   const unsettled = Object.values(r.items).filter((i) => !SETTLED.includes(i.state));
   const names = unsettled.map(itemShortName).join(", ");
@@ -724,7 +731,7 @@ function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
     name: named.length ? html`<span class="patchlines">${named.map((t) => html`<span class="patchline"><span class="pphab"></span><span class="pbug"></span><span class="pname" title="${t}">${t}</span><span class="end"></span></span>`)}</span>` : groupLinks(r, i),
     title: i.group.task !== undefined ? i.group.message : [...i.group.tests, i.group.configs.join(", ")].join("\n"),
     // Redo is on the top line: the group's patches are in its folded body, and it's what you'd want of it.
-    end: i.id === ANNOTATIONS_ITEM && !Object.values(r.jobs).some((j) => j.item === i.id && j.endedAt === undefined)
+    end: i.id === ANNOTATIONS_ITEM && !jobsOf(r).item(i.id).some((j) => j.endedAt === undefined)
       ? html`${redoAnnotationsButton(r.id, requestUrl(r.id))} ${costLabel(r, i, ctx)}`
       : html`${closable(r, i, ctx) || menu ? html`<span class="onhover">${closable(r, i, ctx) ? closeButton(r, i) : null}${menu}</span>` : null}${debugLink(r, i)}${costLabel(r, i, ctx)}`,
     state: named.length ? html`${stateText(r, i, ctx)} · for <b>${groupLinks(r, i)}</b>` : stateText(r, i, ctx),
@@ -1076,7 +1083,7 @@ function testPlanSection(r: RequestState, p: PatchView, back: string): Html | nu
 }
 
 function settingTestPlan(r: RequestState, p: PatchView): boolean {
-  return Object.values(r.jobs).some((j) => j.purpose?.key.startsWith(`set-test-plan:${p.id}:`) && j.endedAt === undefined);
+  return jobsOf(r).patch(p.id).some((j) => j.purpose?.key.startsWith(`set-test-plan:${p.id}:`) && j.endedAt === undefined);
 }
 
 // A version other than the revision's: what changed from that one, its lines struck out or added.
@@ -1096,7 +1103,7 @@ function reviseTestPlanBox(r: RequestState, p: PatchView, back: string, copy?: s
 // with its box to have it revised, and while its agent writes it, that agent's line. Clicking the plan checks it: you
 // accepted it (a new version of it comes unchecked). Its Send button sets the checked ones on their revisions.
 function testPlansPanel(r: RequestState, s: StackView, ctx: RenderContext): Html | null {
-  const writing = (p: PatchView) => Object.values(r.jobs).findLast((j) => j.purpose?.what === "test-plan" && j.purpose.patch === p.id && j.endedAt === undefined);
+  const writing = (p: PatchView) => jobsOf(r).patch(p.id).findLast((j) => j.purpose?.what === "test-plan" && j.endedAt === undefined);
   const patches = livePatches(r, s)
     .filter((p) => !isDropped(r, p) && (p.testPlan ?? p.testPlanSent?.text ?? writing(p)) !== undefined)
     .reverse();
@@ -1247,7 +1254,7 @@ function trustLine(r: RequestState, i: ItemView, ctx: RenderContext): Html | nul
 export function nextPushLine(r: RequestState): Html | null {
   if (r.step !== "verify on try") return null;
   const name = (item: ItemId | undefined) => (item === undefined ? "" : ` of ${r.items[item] ? itemShortName(r.items[item]) : item}`);
-  const jobs = Object.values(r.jobs).filter((j) => j.endedAt === undefined && j.kind !== "try-watch");
+  const jobs = jobsOf(r).all.filter((j) => j.endedAt === undefined && j.kind !== "try-watch");
   const running = jobs.map((j) => `${jobLabel(j.name)}${name(j.item)}`);
   // An item's state, when none of its jobs runs (they say it already).
   const unsettled = Object.values(r.items).filter((i) => !SETTLED.includes(i.state) && !jobs.some((j) => j.item === i.id)).map((i) => `${itemShortName(i)} (${i.state})`);
@@ -1284,7 +1291,7 @@ function debugPushEntry(r: RequestState, i: ItemView): Html | null {
   const commits = i.state === "waiting for a try repro" ? (i.lastReport?.report as { commits?: string[] } | undefined)?.commits : undefined;
   if (!commits?.length) return null;
   const since = i.lastReport ? r.jobs[i.lastReport.job]?.endedAt : undefined;
-  const own = Object.values(r.jobs).findLast((j) => j.purpose && /^plan:debug:[0-9a-f]+$/.test(j.purpose.key) && j.purpose.items?.includes(i.id) && (since === undefined || j.startedAt >= since));
+  const own = jobsOf(r).all.findLast((j) => j.purpose && /^plan:debug:[0-9a-f]+$/.test(j.purpose.key) && j.purpose.items?.includes(i.id) && (since === undefined || j.startedAt >= since));
   const ownPushes = own ? Object.keys(r.pushes).filter((id) => id.startsWith(`debug-${own.purpose!.key.slice("plan:debug:".length)}-`)) : [];
   return pushDebugButton(r.id, i.id, requestUrl(r.id), commits.map((c) => c.slice(0, 12)), waiting(r, ownPushes));
 }
@@ -1303,7 +1310,7 @@ function debugCommitsHtml(r: RequestState, i: ItemView): Html | null {
   }
   // A push of their own planned since its author asked (plan:debug:…, its pushes debug-…).
   const since = i.lastReport ? r.jobs[i.lastReport.job]?.endedAt : undefined;
-  const own = Object.values(r.jobs).findLast((j) => j.purpose && /^plan:debug:[0-9a-f]+$/.test(j.purpose.key) && j.purpose.items?.includes(i.id) && (since === undefined || j.startedAt >= since));
+  const own = jobsOf(r).all.findLast((j) => j.purpose && /^plan:debug:[0-9a-f]+$/.test(j.purpose.key) && j.purpose.items?.includes(i.id) && (since === undefined || j.startedAt >= since));
   const ownPushes = own ? Object.keys(r.pushes).filter((id) => id.startsWith(`debug-${own.purpose!.key.slice("plan:debug:".length)}-`)) : [];
   const where = own
     ? html`go to try in a push of their own${ownPushes.length ? html` (${ownPushes.join(", ")})` : " being planned"}.`
@@ -1343,7 +1350,7 @@ function itemJobs(r: RequestState, i: ItemView, ctx: RenderContext): Html | null
 // a label each with how many run, so the page doesn't shift as they start and end. A try push's jobs (push, watch) are
 // on its row, an answer to you above the box you typed in.
 function requestJobs(r: RequestState, ctx: RenderContext): Html | null {
-  const jobs = Object.values(r.jobs)
+  const jobs = jobsOf(r).all
     .filter((j) => j.item === undefined && (j.endedAt !== undefined || !(j.name === "recover" || (j.purpose?.push !== undefined && j.purpose.push in r.pushes))))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const running = new Map<string, number>();
@@ -1373,7 +1380,7 @@ function bugDraftBox(r: RequestState, p: PatchView, back: string, ctx: RenderCon
 // What your comments on a bug draft did: the draft above is the latest revision. Jobs from before 2026-10-19 don't
 // have the comment.
 function revisions(r: RequestState, patch: string): Html | null {
-  const jobs = Object.values(r.jobs).filter((j) => (j.purpose?.what === "revise-draft" && j.purpose.patch === patch) || (patch === "meta" && j.purpose?.what === "meta-draft" && j.purpose.key.includes(":revise:")));
+  const jobs = jobsOf(r).all.filter((j) => (j.purpose?.what === "revise-draft" && j.purpose.patch === patch) || (patch === "meta" && j.purpose?.what === "meta-draft" && j.purpose.key.includes(":revise:")));
   return jobs.length
     ? html`<div class="revisions">${jobs.map(
         (j) =>
@@ -1418,7 +1425,7 @@ function hoverInfo(r: RequestState, p: PatchView, item: ItemView | undefined, ct
   const ix = indexes(r);
   if (!ix.effort) {
     ix.effort = new Map();
-    for (const j of Object.values(r.jobs)) if (j.purpose?.what === "effort" && j.purpose.patch !== undefined) ix.effort.set(j.purpose.patch, j);
+    for (const j of jobsOf(r).all) if (j.purpose?.what === "effort" && j.purpose.patch !== undefined) ix.effort.set(j.purpose.patch, j);
   }
   const why = ix.effort.get(p.id)?.outcome;
   const stat = ctx.diffStat?.(p);
@@ -1446,7 +1453,7 @@ function rowMenu(r: RequestState, p: PatchView | undefined, item: ItemView | und
 // What changed since the version you approved, for the version it is now (the planner's approved-interdiff).
 function sinceApprovedBox(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
   if (!p.approved) return null;
-  const job = Object.values(r.jobs).findLast((j) => j.purpose?.what === "approved-interdiff" && j.purpose.patch === p.id && j.purpose.sha === p.sha && j.purpose.approved === p.approved!.sha && j.exitCode === 0);
+  const job = jobsOf(r).patch(p.id).findLast((j) => j.purpose?.what === "approved-interdiff" && j.purpose.sha === p.sha && j.purpose.approved === p.approved!.sha && j.exitCode === 0);
   const text = job && ctx.readData?.(`jobs/${job.job}/out.log`);
   if (!text) return null;
   const d = (JSON.parse(text) as { diff: string }).diff;
@@ -1469,7 +1476,7 @@ function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined)
   // Where each comment's answer stands: its draft reply is the answer; without one, the code is (its run's summary,
   // about all the comments it was given, on hover).
   const answer = (id: number): Html | null => {
-    const job = Object.values(r.jobs).findLast((j) => j.purpose?.patch === p.id && j.purpose.comments?.includes(id));
+    const job = jobsOf(r).patch(p.id).findLast((j) => j.purpose?.comments?.includes(id));
     if (!job) return comments.find((c) => c.id === id)?.kind === "none" ? null : html`<div class="answer sub">not answered yet</div>`;
     if (job.endedAt === undefined) return html`<div class="answer"><span class="working">being answered by its author</span></div>`;
     if (drafts.has(id)) return null;
@@ -1619,8 +1626,8 @@ export function diff(text: string, fold?: string): Html {
 function leftFindings(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
   // Landed or abandoned: too late for them.
   if (p.review?.status === "published" || p.review?.status === "abandoned") return null;
-  const review = Object.values(r.jobs).findLast((j) => j.name === "review-patch" && j.purpose?.patch === p.id && j.exitCode === 0);
-  if (!review || Object.values(r.jobs).some((j) => j.item === p.item && j.purpose?.key.startsWith("author:") && j.startedAt > review.startedAt)) return null;
+  const review = jobsOf(r).patch(p.id).findLast((j) => j.name === "review-patch" && j.exitCode === 0);
+  if (!review || jobsOf(r).item(p.item).some((j) => j.purpose?.key.startsWith("author:") && j.startedAt > review.startedAt)) return null;
   const text = ctx.readData?.(`requests/${r.id}/reports/${review.job}.json`);
   const report = text === undefined ? undefined : (JSON.parse(text) as ReviewPatchReport);
   if (report?.verdict !== "findings") return null;
@@ -1650,7 +1657,7 @@ function viewLink(r: RequestState, p: PatchView, label = "review"): Html {
 function pushRowOf(r: RequestState, p: PushView, ctx: RenderContext): Html {
   const tasks = `/api/requests/${encodeURIComponent(r.id)}/pushes/${encodeURIComponent(p.id)}/tasks`;
   const waiting = isWaiting(r, p);
-  const job = Object.values(r.jobs).findLast((j) => j.purpose?.push === p.id && j.purpose.what === "push");
+  const job = jobsOf(r).push(p.id).findLast((j) => j.purpose?.what === "push");
   return row({
     anchor: html`id="push-${p.id}" data-push="${p.id}"${p.taskCount === undefined ? null : html` data-tasks="${tasks}"`}`,
     fold: `push-${p.id}`,
@@ -1710,7 +1717,7 @@ function pushRowOf(r: RequestState, p: PushView, ctx: RenderContext): Html {
 // An approved push of a stack you copied the moz-phab submit command of: none is made from its worktree while moz-phab
 // may be rewriting its branch (next.ts, submitting), at most SUBMIT_HOLD_MS after you copied it.
 function submitHold(r: RequestState, p: PushView, ctx: RenderContext): string | undefined {
-  const stack = Object.values(r.jobs).find((j) => j.purpose?.what === "dry-run" && j.purpose.push === p.id)?.purpose?.stack;
+  const stack = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run")?.purpose?.stack;
   const st = stack === undefined ? undefined : r.stacks[stack];
   if (!st?.submitCopied || !st.order.some((pid) => r.patches[pid]?.revision === undefined)) return undefined;
   const until = Date.parse(st.submitCopied) + SUBMIT_HOLD_MS;
@@ -1730,7 +1737,7 @@ function rebuildOf(p: PushView): number {
 function revisedText(r: RequestState, p: PushView): Html | null {
   if (!p.revises?.length) return null;
   const said = p.revises.map((id) => r.pushes[id]?.declined).filter((x) => x !== undefined);
-  const job = Object.values(r.jobs).findLast((j) => j.purpose?.what === "plan-pushes" && j.purpose.pushes?.join() === p.revises!.join());
+  const job = jobsOf(r).all.findLast((j) => j.purpose?.what === "plan-pushes" && j.purpose.pushes?.join() === p.revises!.join());
   const yours = p.revises.every((id) => !r.pushes[id]?.withdrawn);
   return html`${yours ? "revised after you said" : "revised after"} <span class="said">“${said.join("”, “")}”</span>${job?.outcome ? html` · <b>its planner:</b> ${job.outcome}` : null}`;
 }
@@ -1741,7 +1748,7 @@ function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | 
   // A push planned before the planner knew of the changes still shows them while it waits for you. One its author asked
   // for: its item's patches, compared with the latest push that had them (next.ts askedSince).
   const asker = r.needsUser.find((n) => n.key === `approve-push:${p.id}`)?.item;
-  const stack = Object.values(r.jobs).find((j) => j.purpose?.what === "dry-run" && j.purpose.push === p.id)?.purpose?.stack ?? (asker === undefined ? undefined : `asked:${asker}`);
+  const stack = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run")?.purpose?.stack ?? (asker === undefined ? undefined : `asked:${asker}`);
   const latest = stack === undefined ? undefined : r.pushChanges[stack];
   const since = p.since ?? (isWaiting(r, p) && latest?.since !== p.id ? latest?.since : undefined);
   if (since === undefined) {
@@ -1861,7 +1868,7 @@ function routedTo(r: RequestState, p: PushView): ItemView[] {
   let byPush = indexes(r).routed;
   if (!byPush) {
     byPush = indexes(r).routed = new Map();
-    for (const j of Object.values(r.jobs)) {
+    for (const j of jobsOf(r).all) {
       const m = j.purpose?.reason === "try" && j.item !== undefined ? /:try:([^:]+)(:final)?$/.exec(j.purpose.key) : null;
       if (m) byPush.set(m[1], (byPush.get(m[1]) ?? new Set()).add(j.item!));
     }
@@ -1875,7 +1882,7 @@ function askedBy(r: RequestState, p: PushView): { item: ItemView; job?: JobView 
   const m = /^(.*)-ask-([0-9a-f]{4})(-\d+)?(-v\d+)?$/.exec(p.id);
   const item = m ? Object.values(r.items).find((i) => i.id.replace(/^i-/, "").slice(0, 24) === m[1]) : undefined;
   if (!m || !item) return undefined;
-  return { item, job: Object.values(r.jobs).findLast((j) => j.item === item.id && j.purpose?.reason === "asked push" && shortHash([j.purpose.key.split(":asked:")[1] ?? ""]).startsWith(m[2])) };
+  return { item, job: jobsOf(r).item(item.id).findLast((j) => j.purpose?.reason === "asked push" && shortHash([j.purpose.key.split(":asked:")[1] ?? ""]).startsWith(m[2])) };
 }
 
 // One line: how many jobs failed, and what the factory made of them.
@@ -1952,10 +1959,13 @@ interface FailedTest {
   patches: PatchId[]; // the patches triage blamed
 }
 
+// Every push row asks it of every patch, whose past shas run to hundreds: kept for the render.
 function carried(r: RequestState, commits: string[], pid: PatchId): boolean {
-  const x = r.patches[pid];
-  const shas = [...(r.patchShas?.[pid] ?? []), ...(x.pastShas ?? []), x.sha];
-  return commits.some((c) => shas.some((sha) => sha.startsWith(c) || c.startsWith(sha)));
+  return scoped(r, `carried ${pid} ${commits.join()}`, () => {
+    const x = r.patches[pid];
+    const shas = [...(r.patchShas?.[pid] ?? []), ...(x.pastShas ?? []), x.sha];
+    return commits.some((c) => shas.some((sha) => sha.startsWith(c) || c.startsWith(sha)));
+  });
 }
 
 function stackOutcome(r: RequestState, p: PushView, commits: string[]): StackOutcome {
@@ -2002,7 +2012,7 @@ function stackOutcome(r: RequestState, p: PushView, commits: string[]): StackOut
 
 // The commits a push carried, when the server could read its dry run, for a push of a stack.
 function stackPushCommits(r: RequestState, p: PushView, ctx: RenderContext): string[] | undefined {
-  const dry = Object.values(r.jobs).find((j) => j.purpose?.what === "dry-run" && j.purpose.push === p.id);
+  const dry = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run");
   if (dry?.purpose?.stack === undefined) return undefined;
   const commits = ctx.pushCommits?.(r, p);
   return commits?.length ? commits : undefined;
@@ -2112,7 +2122,7 @@ function pushDecisions(r: RequestState, p: PushView, ctx: RenderContext): { test
   }
   const asker = askedBy(r, p);
   const routed = new Set(routedTo(r, p).map((i) => i.id));
-  const triaging = Object.values(r.jobs).some((j) => j.purpose?.key.startsWith(`triage:${p.id}:`) && j.endedAt === undefined);
+  const triaging = jobsOf(r).push(p.id).some((j) => j.purpose?.key.startsWith(`triage:${p.id}:`) && j.endedAt === undefined);
   const folder = r.kind === "burndown" ? r.folder : undefined;
   const item = (i: ItemView) => html`<a href="#${itemAnchor(r, i)}">${groupLabel(r, i)}</a>`;
   // A work item of only this test is "its work item"; one of several, by its tests.
@@ -2177,7 +2187,7 @@ function laterLine(r: RequestState, p: PushView, ctx: RenderContext, item: ItemV
 // A fix in it whose tests failed: what its author made of it, and the version that came of it.
 function failedNext(r: RequestState, p: PushView, ctx: RenderContext, item: ItemView, pids: PatchId[]): Html {
   const t = pids.map((pid) => r.tryNeeded?.[pid]).find((x) => x !== undefined && !x.verified);
-  const changed = t && Date.parse(t.at) > Date.parse(Object.values(r.jobs).find((j) => j.purpose?.what === "push" && j.purpose.push === p.id)?.startedAt ?? "");
+  const changed = t && Date.parse(t.at) > Date.parse(jobsOf(r).push(p.id).find((j) => j.purpose?.what === "push")?.startedAt ?? "");
   const answer = authorAnswer(r, p, item);
   return changed ? html`${answer ? html`${answer} · ` : null}${laterLine(r, p, ctx, item, "its new version")}` : (answer ?? html`<a href="#${itemAnchor(r, item)}">${stateText(r, item, ctx)}</a>`);
 }
@@ -2196,7 +2206,7 @@ function tryRunOf(r: RequestState, push: string, item: ItemId): JobView | undefi
   let runs = indexes(r).tryRuns;
   if (!runs) {
     runs = indexes(r).tryRuns = new Map();
-    for (const j of Object.values(r.jobs)) {
+    for (const j of jobsOf(r).all) {
       const at = j.purpose?.reason === "try" && j.item !== undefined ? j.purpose.key.indexOf(":try:") : -1;
       if (at >= 0) runs.set(`${j.purpose!.key.slice(at + 5).split(":")[0]} ${j.item}`, j);
     }
@@ -2225,7 +2235,7 @@ function blamedNext(r: RequestState, p: PushView, pids: PatchId[]): Html {
 // A push of a stack's patches: on one of none (the un-skip one, the folder's test-verify), a failure central has too is
 // just a failure.
 function ofStack(r: RequestState, p: PushView): boolean {
-  return Object.values(r.jobs).some((j) => j.purpose?.what === "dry-run" && j.purpose.push === p.id && j.purpose.stack !== undefined);
+  return jobsOf(r).push(p.id).some((j) => j.purpose?.what === "dry-run" && j.purpose.stack !== undefined);
 }
 
 // Where an item's row is: its patch's, its fix's, or its own.
@@ -2234,7 +2244,15 @@ function itemAnchor(r: RequestState, item: ItemView): string {
   return ps.length === 0 ? `item-${item.id}` : ps.length === 1 ? `patch-${ps[0].id}` : `fix-${item.id}`;
 }
 
-const testKey = (t: string) => t.replace(/\s*\([^)]*\)/g, "").trim().split("/").pop()!;
+const testKeys = new Map<string, string>();
+const testKey = (t: string) => {
+  let k = testKeys.get(t);
+  if (k === undefined) {
+    if (testKeys.size > 50_000) testKeys.clear();
+    testKeys.set(t, (k = t.replace(/\s*\([^)]*\)/g, "").trim().split("/").pop()!));
+  }
+  return k;
+};
 
 const VERDICT_ORDER = ["broken by patch", "still failing", "fixed", "infra", "pre-existing"];
 

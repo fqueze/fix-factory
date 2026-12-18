@@ -237,9 +237,16 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return stats;
   }
 
+  // A commit's diff never changes: kept, up to a bound. Each fold opened renders the request's waiting pushes, whose new
+  // patches' diffs took git seconds a time.
+  const diffs = new Map<string, string | undefined>();
   function commitDiff(sha: string): string | undefined {
-    const out = spawnSync("git", ["show", "--format=", sha], { cwd: opts.config.firefoxRepo, encoding: "utf8", maxBuffer: 64 << 20 });
-    return out.status === 0 ? out.stdout : undefined;
+    if (!diffs.has(sha)) {
+      const out = spawnSync("git", ["show", "--format=", sha], { cwd: opts.config.firefoxRepo, encoding: "utf8", maxBuffer: 64 << 20 });
+      diffs.set(sha, out.status === 0 ? out.stdout : undefined);
+      if (diffs.size > 500) diffs.delete(diffs.keys().next().value!);
+    }
+    return diffs.get(sha);
   }
 
   // A commit's subject (a DEBUG commit's, which the state has only by its sha): worktrees share the repository's objects.
@@ -441,6 +448,17 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   }
 
   function ctx(req: IncomingMessage, open?: string[]): RenderContext {
+    // Those running, of every request's jobs (tens of thousands): one pass.
+    let runningBuilds = 0;
+    let runningAgents = 0;
+    for (const r of opts.state.listRequests()) {
+      for (const id in r.jobs) {
+        const j = r.jobs[id];
+        if (j.endedAt !== undefined) continue;
+        if (j.kind === "build") runningBuilds++;
+        else if (j.kind === "agent") runningAgents++;
+      }
+    }
     return {
       profilerOrigin: profilerOrigin(req),
       // The profiler front end fetches the profile from the browser, so it needs the
@@ -450,8 +468,8 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       maxAgents: opts.config.maxAgents,
       maxWorktrees: opts.config.maxWorktrees,
       maxBuilds: opts.config.maxBuilds,
-      runningBuilds: opts.state.listRequests().reduce((n, r) => n + Object.values(r.jobs).filter((j) => j.kind === "build" && j.endedAt === undefined).length, 0),
-      runningAgents: opts.state.listRequests().reduce((n, r) => n + Object.values(r.jobs).filter((j) => j.kind === "agent" && j.endedAt === undefined).length, 0),
+      runningBuilds,
+      runningAgents,
       planning: opts.state.planning?.(),
       open,
       bugzillaEmail: opts.config.bugzillaEmail,
