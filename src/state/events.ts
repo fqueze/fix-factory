@@ -1,4 +1,5 @@
 // requests/<requestId>/events.jsonl: append, read, list and tail.
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { Event, Iso, RequestId } from "../types.ts";
@@ -23,7 +24,17 @@ export function appendEvent(stateDir: string, event: EventInput): Event {
 // Events after a byte offset, plus the offset to continue from, with their data files read back.
 export function readEventsFrom(stateDir: string, requestId: RequestId, fromOffset: number): { events: Event[]; offset: number } {
   const { lines, offset } = readJsonLinesFrom(eventsPath(stateDir, requestId), fromOffset);
-  return { events: lines.map((l) => internalizeEvent(stateDir, requestId, l.value) as Event), offset };
+  return { events: lines.map((l) => shortKey(internalizeEvent(stateDir, requestId, l.value) as Event)), offset };
+}
+
+// A key over 1,000 characters (a ⚑ raised again under a longer key each pass, for days: 250 KB keys, gigabytes of
+// them) is read as its start and its hash: the same for each event naming it.
+function shortKey(e: Event): Event {
+  const key = (e as { key?: unknown }).key;
+  if (typeof key !== "string" || key.length <= 1000) return e;
+  // Copied: a slice of a string keeps the whole of it alive.
+  const start = Buffer.from(key.slice(0, 200)).toString();
+  return { ...e, key: `${start}…#${createHash("sha1").update(key).digest("hex").slice(0, 12)}` } as Event;
 }
 
 // An event over the line limit has its biggest values in requests/<id>/event-data/ files, and

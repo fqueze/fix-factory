@@ -26,6 +26,21 @@ test("appendEvent fills v and t and writes one line", () => {
   assert.deepEqual(readEvents(dir, "r1"), [e, kept]);
 });
 
+test("a key over 1,000 characters is read as its start and its hash, the same for each event naming it", () => {
+  const long = `land:root:abc${":again-1".repeat(200)}`;
+  const lines = [
+    { type: "needs-user", request: "r1", key: long, action: "a", detail: "d", v: 1, t: "2026-01-01T00:00:00.000Z" },
+    { type: "user-done", request: "r1", key: long, byFactory: true, v: 1, t: "2026-01-01T00:00:01.000Z" },
+    { type: "user-done", request: "r1", key: "land:root:short", v: 1, t: "2026-01-01T00:00:02.000Z" },
+  ];
+  mkdirSync(join(dir, "requests", "r1"), { recursive: true });
+  writeFileSync(eventsPath(dir, "r1"), lines.map((l) => JSON.stringify(l) + "\n").join(""));
+  const [raised, cleared, short] = readEvents(dir, "r1") as { key: string }[];
+  assert.equal(raised.key, cleared.key);
+  assert.ok(raised.key.startsWith("land:root:abc:again-1") && raised.key.length < 300, raised.key);
+  assert.equal(short.key, "land:root:short");
+});
+
 test("appendEvent rejects lines over 4 KB", () => {
   assert.throws(() => appendEvent(dir, { type: "note", request: "r1", text: "x".repeat(5000) }), /4096 byte line limit/);
   assert.deepEqual(readEvents(dir, "r1"), []);
