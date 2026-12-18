@@ -5981,7 +5981,8 @@ class Planner {
       // Those not submitted yet aren't on Phabricator: above the others, they're for moz-phab submit, not reorg.
       const sent = st.order.filter((pid) => this.s.patches[pid]?.revision !== undefined);
       const phab = this.phabOrder(st) ?? st.submittedOrder?.filter((pid) => sent.includes(pid));
-      if (!landKey.includes(":failed-") && (!phab || phab.join() === sent.join())) {
+      // None to land: no reorg moves them down (raising one cleared above made a new key each pass, without end).
+      if ((!landKey.includes(":failed-") && (!phab || phab.join() === sent.join())) || toLand === 0) {
         this.clear(landKey);
         continue;
       }

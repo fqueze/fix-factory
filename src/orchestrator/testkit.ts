@@ -110,15 +110,16 @@ export class Scenario {
     return keys;
   }
 
-  // Passes until nothing new happens; returns every key started on the way.
+  // Passes until nothing new happens; returns every key started on the way. One that never settles (a flag raised and
+  // cleared each pass, say) throws.
   settle(): string[] {
     const all: string[] = [];
     for (let i = 0; i < 20; i++) {
       const before = this.events.length;
       all.push(...this.step());
-      if (this.events.length === before) break;
+      if (this.events.length === before) return all;
     }
-    return all;
+    throw new Error(`no settling after 20 passes: ${this.events.slice(-4).map((e) => e.type).join(", ")}`);
   }
 
   startJob(plan: JobPlan): JobId {
