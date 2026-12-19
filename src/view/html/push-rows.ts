@@ -50,6 +50,7 @@ function state(s: PushState, now: number): Html {
 export function pushRow(request: string, m: PushRow, body: PushBody, env: BodyEnv, extras: (push: string) => PushExtras): Html {
   const tasks = `/api/requests/${encodeURIComponent(request)}/pushes/${encodeURIComponent(m.id)}/tasks`;
   return row({
+    request,
     anchor: html`id="push-${m.id}" data-push="${m.id}"${m.tasks === undefined ? null : html` data-tasks="${tasks}"`}`,
     fold: `push-${m.id}`,
     cls: m.cls,

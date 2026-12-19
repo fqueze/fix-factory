@@ -2,7 +2,7 @@
 // test plan, your comments and their answers, its deps, its review comments. Its diffs and its critical review's
 // report are read when it opens (patchExtras: GET /api/requests/<id>/patches/<patch>/extras).
 import { flagControlsOf, hasAuthorSession } from "./flags.ts";
-import { isDropped, isLanded, itemOf, jobCost, jobLabel, jobsOf, landedOutside, modelLabel, patchTitle, plural, stateClass } from "../../server/pages/common.ts";
+import { isDropped, isLanded, itemOf, jobCost, jobLabel, jobsOf, landedOutside, modelLabel, patchTitle, plural, stateClass } from "./common.ts";
 import { answerTo } from "../../server/review-annotations.ts";
 import { isPushJob } from "../../state/flags.ts";
 import { isAnswered as isAnsweredComment } from "../../state/landing.ts";

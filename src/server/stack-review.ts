@@ -7,7 +7,7 @@ import { makeBase } from "../cli/stack/base.ts";
 import type { PatchId, PatchView, RequestState, StackView } from "../types.ts";
 import { buildAnnotations, SEND_LABEL, type Annotations, type AnnotationIo } from "./review-annotations.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
-import { requestName, shortTitle } from "./pages/common.ts";
+import { requestName, shortTitle } from "../view/model/common.ts";
 import type { ReviewPages } from "./review-pages.ts";
 
 // md-viewer's API, when the factory serves the review pages itself (review-pages.ts): where the stack page fetches a

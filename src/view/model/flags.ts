@@ -3,7 +3,7 @@
 import type { BugDraft, ItemView, JobView, NeedsUser, PatchView, PlannedCommand, PushView, RequestState, ReviewPatchReport, StackView } from "../../types.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";
 import { canDismiss, canRetry, disowned, reviewLimitFlag, unreachable } from "../../state/flags.ts";
-import { actionKind, bugDraftData, COMMAND_LABELS, enterBugUrl, groupLabel, isDropped, isLanded, jobLabel, jobNoun, jobsOf, metaBugUrl, plural, pushName, refusedOf, stackOfPatch, submitChecks, type ActionKind } from "../../server/pages/common.ts";
+import { actionKind, bugDraftData, COMMAND_LABELS, enterBugUrl, groupLabel, isDropped, isLanded, jobLabel, jobNoun, jobsOf, metaBugUrl, plural, pushName, refusedOf, stackOfPatch, submitChecks, type ActionKind } from "./common.ts";
 import { approveOf, type Approve } from "./pushes.ts";
 import type { ModelEnv } from "./env.ts";
 import { DONE, itemStatus, retryable } from "./progress.ts";

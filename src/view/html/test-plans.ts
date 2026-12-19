@@ -13,7 +13,8 @@ import { jobLine, type BodyEnv } from "./bodies.ts";
 export function testPlansPanel(m: TestPlans, env: BodyEnv): Html {
   const back = requestUrl(m.request);
   const form = `tp-send-${m.request}-${m.stack}`;
-  const entries = m.entries.map((e) => {
+  // Rendered once the panel opens.
+  const entries = () => m.entries.map((e) => {
     const box = html`<input type="checkbox" name="command" form="${form}" value="${JSON.stringify({ cmd: "set-test-plan", request: m.request, patch: e.patch, text: e.text })}"${e.waits ? html` disabled title="${e.waits}"` : html` title="Accepted: Send sets it on D${e.revision}"`}>`;
     const status = e.waits ? html`<span class="sub">${e.waits}</span>` : html`<span class="tp-todo">${e.sent ? `To update on D${e.revision}, set ${formatDate(e.sent.t)}` : `To set on D${e.revision}`}</span>`;
     const link = e.revision ? html`<a class="phab" href="${phabUrl(e.revision)}" title="D${e.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null;
@@ -21,7 +22,10 @@ export function testPlansPanel(m: TestPlans, env: BodyEnv): Html {
       e.text === undefined ? null : html`<div class="testplan">${testPlanBody(e.text, e.sent, e.tests)}</div>`
     }${e.job ? html`<div class="jobs">${jobLine(m.request, e.job, env)}</div>` : e.revisable ? reviseTestPlanBox(m.request, e.patch, back, undefined, true) : null}</div></div>`;
   });
-  return html`<details class="tp-panel" data-fold="test-plans-${m.stack}" data-view="tp:${m.request}:${m.stack}"><summary class="btn small" title="Review the stack's test plans, and set them on their revisions together">Test plans</summary><div class="tp-backdrop"><div class="tp-box" role="dialog" aria-label="Test plans"><div class="tp-headline"><b>Test plans</b><button type="button" class="btn small tp-close" title="Escape">Close</button></div><div class="tp-list">${entries}</div><form class="cmd tp-foot" id="${form}" method="post" action="/api/commands"><input type="hidden" name="back" value="${back}"><button class="btn primary" data-tp-send disabled>${sendTestPlansLabel(0)}</button></form></div></div></details>`;
+  return html`<details class="tp-panel" data-fold="test-plans-${m.stack}" data-view="tp:${m.request}:${m.stack}"><summary class="btn small" title="Review the stack's test plans, and set them on their revisions together">Test plans</summary><div class="tp-backdrop"><div class="tp-box" role="dialog" aria-label="Test plans"><div class="tp-headline"><b>Test plans</b><button type="button" class="btn small tp-close" title="Escape">Close</button></div>${env.lazy(
+    `test-plans-${m.stack}`,
+    () => html`<div class="tp-list">${entries()}</div><form class="cmd tp-foot" id="${form}" method="post" action="/api/commands"><input type="hidden" name="back" value="${back}"><button class="btn primary" data-tp-send disabled>${sendTestPlansLabel(0)}</button></form>`,
+  )}</div></div></details>`;
 }
 
 // Same text as client.js's.

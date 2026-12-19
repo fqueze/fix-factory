@@ -1,5 +1,5 @@
 // The test plans of a stack's patches, for the panel that reviews them and sets them on their revisions together.
-import { isDropped, isLanded, itemOf, jobsOf, stackPatches } from "../../server/pages/common.ts";
+import { isDropped, isLanded, itemOf, jobsOf, stackPatches } from "./common.ts";
 import type { PatchView, RequestState, StackView } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { jobLine, type JobLine } from "./bodies.ts";

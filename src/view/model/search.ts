@@ -1,5 +1,5 @@
 // The work items of every request touching a test, a bug, a revision or a path: duplicate work across requests.
-import { isDropped } from "../../server/pages/common.ts";
+import { isDropped } from "./common.ts";
 import type { RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { itemBucket, type Bucket } from "./progress.ts";

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { it } from "node:test";
 
-// Every route server.ts handles has a `### METHOD /path` heading in docs/API.md. Paths compare in a normal form:
+// Every route server.ts handles has a `### METHOD /path` heading in docs/API.md, and only those. Paths compare in a normal form:
 // `<name>` and each capture group (innermost first, so nested ones too) become `<>`.
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -40,4 +40,6 @@ it("documents every route of server.ts in docs/API.md", () => {
   assert.ok(routes.length > 20, `found only ${routes.length} routes in server.ts: has its form changed?`);
   const missing = routes.filter((r) => !documented.some((d) => d.method === r.method && (r.prefix ? d.path.startsWith(r.path) : d.path === r.path)));
   assert.deepEqual(missing.map((r) => `${r.method} ${r.path}${r.prefix ? "…" : ""}`), [], "routes missing from docs/API.md");
+  const stale = documented.filter((d) => !routes.some((r) => r.method === d.method && (r.prefix ? d.path.startsWith(r.path) : d.path === r.path)));
+  assert.deepEqual(stale.map((d) => `${d.method} ${d.path}`), [], "routes docs/API.md documents that server.ts doesn't handle");
 });

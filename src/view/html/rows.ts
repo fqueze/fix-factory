@@ -1,6 +1,6 @@
 // What a work item's or patch's row says of where it stands, rendered from its model: its icon, keyed
 // "st:<request>:<fold>", its state line, "state:<request>:<fold>", and a fix's patch lines, "pstate:<request>:<patch>".
-// The rest of a row (its name, buttons, ⚑s, body) is the server's still.
+// The rest of a row (its name, buttons, ⚑s, body) is request.ts's and bodies.ts's.
 import { html, join, type Html } from "./html.ts";
 import { formatDate } from "./format.ts";
 import { linkify } from "./links.ts";

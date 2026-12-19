@@ -1,6 +1,6 @@
 // A work item's timeline, from its request's events: its states, its jobs and what they reported, its patches, the
 // ⚑s it raised and your answers, your messages to its author. One entry per event, but a ⚑ raised again unchanged.
-import { jobLabel } from "../../server/pages/common.ts";
+import { jobLabel } from "./common.ts";
 import type { Event, ItemId, RequestState } from "../../types.ts";
 
 export interface HistoryEntry {

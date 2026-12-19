@@ -149,19 +149,6 @@ describe("live events", () => {
   });
 });
 
-describe("agent conversations", () => {
-  beforeEach(() => mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] }));
-  afterEach(() => mock.timers.reset());
-
-  it("reloads the open ones of running agents only, every 3 s", () => {
-    const page = loadPage("visible");
-    page.selectors.length = 0;
-    mock.timers.tick(3000);
-    assert.ok(page.selectors.includes("details[data-watch][data-live][open]"));
-    assert.ok(!page.selectors.includes("details[data-watch][open]"));
-  });
-});
-
 describe("reload after a server restart", () => {
   beforeEach(() => mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] }));
   afterEach(() => mock.timers.reset());

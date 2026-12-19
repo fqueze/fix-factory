@@ -1,7 +1,7 @@
 // A request as the overview lists it: its name, where it stands (its progress, what its own jobs do, try), what it
 // cost; and the list itself, by section.
 import { REQUEST_STEPS } from "../../server/commands.ts";
-import { hasBug, isDropped, jobLabel, jobsOf, needsYou, plural, pushStatus, requestCost, requestName, routeOutcome, sectionOf, type Section } from "../../server/pages/common.ts";
+import { hasBug, isDropped, jobLabel, jobsOf, needsYou, plural, pushStatus, requestCost, requestName, routeOutcome, sectionOf, type Section } from "./common.ts";
 import type { RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { requestActions, requestMenu, type PhabCheck, type RequestActions } from "./flags.ts";

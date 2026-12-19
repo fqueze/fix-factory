@@ -14,7 +14,7 @@ import type { DecisionBucket, PushBody, PushExtras, Seg, ShownTest, Since } from
 // its jobs and command (folded once it's decided), and the box to say what to run instead.
 export function pushBody(request: string, p: PushBody, extras: PushExtras, env: BodyEnv): Html {
   return html`${p.purpose ? html`<div class="purpose">${p.purpose}</div>` : null}${p.since ? since(request, p, p.since, extras, env) : null}${p.waiting ? null : analysis(request, p, extras.analysis, env)}${
-    p.waiting ? pushJobs(p) : html`<details class="fold" data-fold="pushjobs-${p.id}"><summary>Its jobs, commits and command</summary>${pushJobs(p)}</details>`
+    p.waiting ? pushJobs(p, env) : html`<details class="fold" data-fold="pushjobs-${p.id}"><summary>Its jobs, commits and command</summary>${pushJobs(p, env)}</details>`
   }${p.revise !== undefined ? reviseBox(request, p) : null}`;
 }
 
@@ -23,8 +23,8 @@ export function needsPushExtras(p: PushBody): boolean {
   return p.shows !== undefined || (p.since?.changes?.list.some((c) => c.diff) ?? false);
 }
 
-function pushJobs(p: PushBody): Html {
-  return p.tasks ? html`<div class="ptasks">Loading…</div>` : html`<pre class="mono command">${p.command.join(" ")}</pre>`;
+function pushJobs(p: PushBody, env: BodyEnv): Html {
+  return p.tasks ? html`<div class="ptasks">${env.tasks?.(p.id) ?? "Loading…"}</div>` : html`<pre class="mono command">${p.command.join(" ")}</pre>`;
 }
 
 // The agent that planned it gets what you write, in its session, and plans what replaces it.

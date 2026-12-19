@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { renderScope } from "../server/pages/common.ts";
+import { renderScope } from "../view/model/common.ts";
 import type { RequestState } from "../types.ts";
 import { buildErrors } from "../view/model/errors.ts";
 import { buildItemHistory } from "../view/model/history.ts";

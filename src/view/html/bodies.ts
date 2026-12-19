@@ -21,29 +21,8 @@ import type { RequestModel } from "../model/request.ts";
 export interface BodyEnv extends ViewEnv {
   // A fold's contents: rendered when it's open, or a box filled when it opens.
   lazy: (fold: string, content: () => Html) => Html;
-  activity?: (job: string) => Html | undefined; // an open agent's conversation, when the server renders it
-}
-
-// A fold of a row, by its name: item-<item>, patch-<patch>, fix-<item>/<patch>, fix-<item>, jobs-<item>, push-<push>;
-// or of rows: jobs (the request's own), finished-rest and declined-pushes (try pushes). extras: what a patch's or push's
-// fold reads when it opens (PatchExtras, PushExtras), when it has some. Undefined: a fold the server renders.
-export function rowFold(request: string, model: Pick<RequestModel, "bodies" | "pushes" | "pushRows" | "pushList">, fold: string, env: BodyEnv, extras: RowExtras = {}): Html | undefined {
-  const b = model.bodies;
-  const pushExtras = (p: string) => extras.push?.(p) ?? { diffs: {} };
-  const pushes = { rows: model.pushRows, bodies: model.pushes };
-  if (fold === "jobs") return requestJobs(request, b.jobs, env);
-  if (fold === "finished-rest") return finishedRest(request, model.pushList, pushes, env, pushExtras);
-  if (fold === "declined-pushes") return declinedPushes(request, model.pushList, pushes, env, pushExtras);
-  const m = /^(item|patch|fix|jobs|push)-([^/]+)(?:\/(.+))?$/.exec(fold);
-  if (!m) return undefined;
-  const [, kind, id, patch] = m;
-  const patchExtras = (p: string) => extras.patch?.(p) ?? {};
-  if (kind === "push") return model.pushes[id] && pushBody(request, model.pushes[id], pushExtras(id), env);
-  if (kind === "item") return b.items[id] && itemBody(request, b.items[id], env);
-  if (kind === "patch") return b.patches[id] && patchBody(request, b, b.patches[id], patchExtras(id), env);
-  if (kind === "jobs") return b.items[id]?.jobs?.ended && endedJobs(request, b.items[id].jobs!, env);
-  if (patch === undefined) return b.items[id] && fixBody(request, b.items[id], env);
-  return b.items[id] && b.patches[patch] && fixPatchBody(request, b.items[id], b.patches[patch], patchExtras(patch), env);
+  activity?: (job: string) => Html | undefined; // an open agent's conversation, once read
+  tasks?: (push: string) => Html | undefined; // an open try push's jobs, once read
 }
 
 // The request's own jobs, newest first: its Tasks.

@@ -3,8 +3,7 @@
 // (morphing never sets `open`, never replaces an element it can keep, never touches a field you changed or are in).
 //
 // Children are matched by key (data-view, id, data-key, data-fold, data-patch), the others by position and tag.
-// keep: a live element left as it is, with its contents (a part the model updates, morphing the server's fragment);
-// it may morph some of it itself.
+// keep: a live element left as it is, with its contents (a part rendered as it was last shown, page.ts).
 
 export type Keep = (live: Element, fresh: Element) => boolean;
 
@@ -27,12 +26,26 @@ export function morph(live: Element, fresh: Element, keep?: Keep): void {
 
 function syncAttributes(live: Element, fresh: Element): void {
   for (const a of Array.from(live.attributes)) {
-    if (!fresh.hasAttribute(a.name) && !ownAttribute(live, a.name)) live.removeAttribute(a.name);
+    if (!fresh.hasAttribute(a.name) && !ownAttribute(live, a.name) && !(a.name === "class" && ownClasses(live).length)) live.removeAttribute(a.name);
   }
   for (const a of Array.from(fresh.attributes)) {
     if (ownAttribute(live, a.name)) continue;
-    if (live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value);
+    const value = a.name === "class" ? withOwnClasses(a.value, live) : a.value;
+    if (live.getAttribute(a.name) !== value) live.setAttribute(a.name, value);
   }
+}
+
+// Classes the page sets (client.js): a section you folded, a long diff you showed whole, a clamped text you expanded,
+// a copy button's mark, a list easing its rows open.
+const OWN_CLASSES = ["folded", "shown", "open", "copied", "easing"];
+function ownClasses(el: Element): string[] {
+  return OWN_CLASSES.filter((c) => el.classList.contains(c));
+}
+function withOwnClasses(value: string, live: Element): string {
+  const own = ownClasses(live);
+  if (!own.length) return value.split(" ").filter((c) => !OWN_CLASSES.includes(c)).join(" ");
+  const kept = value.split(" ").filter((c) => c && !OWN_CLASSES.includes(c));
+  return [...kept, ...own].join(" ");
 }
 
 // What the page and you set on an element, not its rendering: a fold's open state, a field's value, a button the
@@ -54,21 +67,20 @@ function keyOf(n: Node): string | undefined {
   return undefined;
 }
 
-// A container's children made those of fresh (a fragment the server sent).
+// A container's children made those of fresh.
 export function morphChildren(live: ParentNode & Node, fresh: ParentNode & Node, keep?: Keep): void {
-  const keyed = new Map<string, Node>();
+  // Children sharing a key (two notes of the same second) are matched in order.
+  const keyed = new Map<string, Node[]>();
   for (const c of Array.from(live.childNodes)) {
     const k = keyOf(c);
-    if (k !== undefined) keyed.set(k, c);
+    if (k !== undefined) keyed.set(k, [...(keyed.get(k) ?? []), c]);
   }
   let at: Node | null = live.firstChild;
   for (const f of Array.from(fresh.childNodes)) {
     const k = keyOf(f);
     let match: Node | undefined;
-    if (k !== undefined) {
-      match = keyed.get(k);
-      keyed.delete(k);
-    } else {
+    if (k !== undefined) match = keyed.get(k)?.shift();
+    else {
       // Keyed ones in between go where their key is, or away.
       let p = at;
       while (p && keyOf(p) !== undefined) p = p.nextSibling;
@@ -89,5 +101,5 @@ export function morphChildren(live: ParentNode & Node, fresh: ParentNode & Node,
     live.removeChild(at);
     at = next;
   }
-  for (const c of keyed.values()) if (c.parentNode === live) live.removeChild(c);
+  for (const c of [...keyed.values()].flat()) if (c.parentNode === live) live.removeChild(c);
 }

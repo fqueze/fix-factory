@@ -30,7 +30,7 @@ export interface RequestEnv extends BodyEnv {
 // One line per request; the body when expanded, or when active (its rows are what the page links to).
 export function requestBox(s: RequestSummary, body: Html | undefined, env: ViewEnv, open: boolean): Html {
   const parts = Object.values(summaryParts(s, env));
-  return html`<details class="req${s.needs ? " needs" : ""}" id="req-${s.id}" data-request="${s.id}" data-section="${s.section}"${open ? html` open` : null}>
+  return html`<details class="req${s.needs ? " needs" : ""}" id="req-${s.id}" data-view="req:${s.id}" data-request="${s.id}" data-section="${s.section}"${open ? html` open` : null}>
     <summary>
       ${parts[0]}
       ${parts[1]}
@@ -292,6 +292,7 @@ function itemRow(m: RequestModel, x: ItemRow, env: RequestEnv): Html {
     ? html`<a href="/requests/${encodeURIComponent(id)}/items/${encodeURIComponent(x.item)}/debug" target="_blank" rel="noopener" title="Its DEBUG ${x.debug === 1 ? "commit" : "commits"}, in stack-viewer">review</a>`
     : null;
   return row({
+    request: id,
     anchor: html`id="item-${x.item}" data-item="${x.item}"`,
     fold,
     bucket: x.bucket,
@@ -395,6 +396,7 @@ function patchRow(m: RequestModel, x: PatchRow, env: RequestEnv): Html {
   const name = html`${phabLink(p.revision)}${p.same ? html`<a class="bug tofile" href="#patch-${p.same.patch}" title="Filed from ${p.same.title}">same bug</a>` : bugLabel(p.bug)}<span class="ptitle">${p.title}</span>`;
   const ask = rowAsk(id, x.ask, env);
   return row({
+    request: id,
     you: x.you,
     anchor: html`id="patch-${x.patch}" data-patch="${x.patch}"`,
     fold,
@@ -430,6 +432,7 @@ function fixRow(m: RequestModel, x: FixRow, env: RequestEnv): Html {
   };
   const list = html`${x.patches.map((p, n) =>
     row({
+    request: id,
       you: x.you,
       bucket: x.bucket,
       anchor: html`data-patch="${p.patch}"`,
@@ -447,6 +450,7 @@ function fixRow(m: RequestModel, x: FixRow, env: RequestEnv): Html {
       body: () => fixPatchBody(id, m.bodies.items[x.item], m.bodies.patches[p.patch], extrasOf(env, p.patch), env),
     }),
   )}${row({
+    request: id,
     you: x.you,
     bucket: x.bucket,
     anchor: html`data-fix="${x.item}"`,
@@ -492,6 +496,7 @@ function findingRow(request: string, f: FindingRow): Html {
   const back = requestUrl(request);
   const where = f.filed !== undefined ? html` · on <a href="${bugUrl(f.filed)}" target="_blank" rel="noopener">Bug ${f.filed}</a>` : f.sentTo ? html` · sent to <a href="${requestUrl(f.sentTo)}">${f.sentTo}</a>` : null;
   return row({
+    request: request,
     anchor: html`id="finding-${f.key}"`,
     fold: `finding-${f.key}`,
     // ✕ dropped by you, ✈ gone to a bug or another request.

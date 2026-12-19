@@ -1,6 +1,6 @@
 // A request's model: what the page shows of it, as data. Its version changes when (and only when) it changes.
 import { createHash } from "node:crypto";
-import { renderScope } from "../../server/pages/common.ts";
+import { renderScope } from "./common.ts";
 import type { RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { buildSummary, type RequestSummary } from "./summary.ts";

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { TryJob } from "../../cli/task-set.ts";
-import type { DryRunResult } from "../../cli/try.ts";
-import { parseLabel, platformName, pushTasks, rowsOf } from "./tasks.ts";
+import type { TryJob } from "../cli/task-set.ts";
+import type { DryRunResult } from "../cli/try.ts";
+import { buildPushTasks, parseLabel, platformName, rowsOf } from "./model/tasks.ts";
+import { pushTasksHtml } from "./html/tasks.ts";
+
+// As page.ts renders them.
+const pushTasks = (...a: Parameters<typeof buildPushTasks>) => pushTasksHtml(buildPushTasks(...a));
 
 describe("try jobs as Treeherder shows them", () => {
   it("names machine platforms like Treeherder's thPlatformMap", () => {

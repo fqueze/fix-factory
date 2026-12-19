@@ -6,7 +6,7 @@ import { findingsOf, isOpen, type FindingEntry } from "../../state/issue-finding
 import { outOfLatestFix } from "../../state/patch-ids.ts";
 import { SETTLED } from "../../orchestrator/next.ts";
 import type { ItemView, NeedsUser, PatchView, RequestState, StackView } from "../../types.ts";
-import { actionKind, costOf, descriptionLeftOut, enterBugUrl, groupLabel, hasBug, isDraft, isDropped, isLandable, isLanded, itemOf, itemShortName, jobLabel, jobsOf, patchTitle, selfReview, stateClass, submitChecks, type StateClass } from "../../server/pages/common.ts";
+import { actionKind, costOf, descriptionLeftOut, enterBugUrl, groupLabel, hasBug, isDraft, isDropped, isLandable, isLanded, itemOf, itemShortName, jobLabel, jobsOf, patchTitle, selfReview, stateClass, submitChecks, type StateClass } from "./common.ts";
 import { configEntries, inWords } from "./summary.ts";
 import type { ModelEnv } from "./env.ts";
 import { itemBucket, type Bucket } from "./progress.ts";

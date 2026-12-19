@@ -1,7 +1,7 @@
 # HTTP API
 
 What `src/server/server.ts` serves (port 4300). Every route the server handles has a `### METHOD /path` heading
-here: `src/server/api-doc.test.ts` fails naming any that hasn't. In a path, `<name>` is one URL-encoded segment;
+here, and only those: `src/server/api-doc.test.ts` fails naming any that hasn't, or any documented it doesn't handle. In a path, `<name>` is one URL-encoded segment;
 `(a|b)` is one of those words.
 
 Common to all:
@@ -12,45 +12,29 @@ Common to all:
 - Errors: plain text, or `{"error": "…"}` when the request accepts or sends `application/json`. 404 for an unknown
   request, job, patch, item or stack; 502 when a viewer (stack-viewer, md-viewer, diff-viewer) or Bugzilla failed.
 - Bodies: `Cache-Control: no-store`; over 1 KB, gzipped for `Accept-Encoding: gzip` unless from this machine.
-- Opened state: HTML renders read which requests and folds are open from the `X-Opened` header, else the `opened`
-  cookie: comma-separated URL-encoded keys, `r <request>` for a request, `<request> <fold>` for a fold.
+- Data, not HTML: the page is a shell whose script (`src/view/html/page.ts`) renders the JSON below in the browser;
+  the CLI (`src/cli/ui.ts`) renders text from the same models. The HTML the server sends is the shell, the review pages
+  and agent files the viewers render, and the static files.
 
 ## Pages (HTML)
 
 ### GET /
-The overview: every request's header line, sections, the strip; opened requests and folds rendered open.
+The page's shell (`src/server/shell.html`, with the server's boot id): its script fetches the overview and renders it.
 
 ### GET /requests/<id>
-The overview with `<id>` open (its own URL). 404 for an unknown request.
+The same shell; the page opens `<id>` (its own URL). 404 for an unknown request.
 
 ### GET /feedback
-Feedback page. Query `target` (default `factory`): whose feedback. 404 for an unknown target.
-
-## Fragments (HTML, swapped into the page)
-
-### GET /fragments/main
-The overview's main part. Query `open` (repeatable): requests to render open.
-
-### GET /fragments/requests/<id>
-One request's box. Query `open=1`: rendered open.
-
-### GET /fragments/requests/<id>/folds/<fold>
-One fold's contents, when it opens. Query `within` (repeatable): the sections to render it in (none: the whole
-request). 404 `no such fold`. Not asked for a row's folds (`item-`, `patch-`, `fix-`, `jobs-`, `push-`): the page renders
-those from the request's model.
-
-### GET /fragments/strip
-The top strip (running jobs, counts).
-
-### GET /fragments/on-try
-The "on try" panel: pushes running, with Lando links.
+The same shell; the page renders the agents' feedback (`GET /api/feedback`, with this page's query).
 
 ## JSON API
 
 ### GET /api/requests
-JSON `{ profilerOrigin, order, requests }`: `order` the overview's sections (`queued`, `active`, `finished`,
-`unrouted`: request ids in the order shown; `Overview` in `src/view/model/summary.ts`); `requests` by id,
-`{ version, summary }` (`RequestSummary`): each request's line, and its model's version.
+JSON `{ profilerOrigin, order, requests, strip, onTry }`: `order` the overview's sections (`queued`, `active`,
+`finished`, `unrouted`: request ids in the order shown; `Overview` in `src/view/model/summary.ts`); `requests` by id,
+`{ version, summary }` (`RequestSummary`): each request's line, and its model's version; `strip` the header's strip
+(`Strip`, `src/view/model/overview.ts`: what runs, cost, disk, worktrees, progress); `onTry` the try pushes running
+across requests (`OnTry[]`).
 
 ### GET /api/requests/<id>/model
 JSON `{ version, profilerOrigin, model }`: `model` is what the page renders of a request (`RequestModel`,
@@ -74,8 +58,12 @@ JSON: the request's Firefox-profiler profile (jobs, events, network). Query `ite
 CORS: `Access-Control-Allow-Origin` is the profiler's origin.
 
 ### GET /api/requests/<id>/pushes/<push>/tasks
-HTML fragment: a try push's tasks (from its dry run) and commits, with Treeherder results once pushed. 404 when the
-push has no successful dry run.
+JSON `PushTasks` (`src/view/model/tasks.ts`): a try push's tasks (from its dry run) as Treeherder lays them out, and
+its commits, with each task's runs on Treeherder once pushed. 404 when the push has no successful dry run.
+
+### GET /api/feedback
+JSON `FeedbackModel` (`src/view/model/feedback.ts`): what agents said about the factory and its tools for one target.
+Query `target` (default `factory`): whose feedback. 404 for an unknown target.
 
 ### OPTIONS /api/requests/<path>
 CORS preflight for anything under `/api/requests/` (the profiler fetches): 204, `Access-Control-Allow-Headers: *`,
@@ -111,7 +99,8 @@ Errors: 403 cross-origin, 400 malformed body, 502 Bugzilla failed.
 
 ### GET /api/requests/<id>/jobs/<job>/(activity|transcript|profile|log|mach-profile-<n>)
 One job's:
-- `activity`: HTML, what the agent did (its conversation, commands).
+- `activity`: JSON `ActivityModel` (`src/view/model/activity.ts`), what the agent did: its prompt, its conversation, its
+  tool calls (their input and output clipped), its report.
 - `transcript`: text, the agent's JSONL transcript. 404 when it has none.
 - `profile`: JSON, the transcript as a Firefox profile (CORS like the request's profile). 404 with no transcript or
   no claude-profiler installed.

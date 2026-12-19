@@ -48,7 +48,7 @@ export function copyButton(id: string, label: string, primary = false, prefix?: 
   return html`<button type="button" class="btn small${primary ? " primary" : ""}" data-copy="${id}"${prefix ? html` data-copy-prefix="${prefix}"` : null}>${label}</button>`;
 }
 
-// A fold's contents not rendered yet: filled when it opens (client.js; from the request's model when page.ts has it).
-export function lazyBox(request: string, fold: string): Html {
-  return html`<div class="lazy" data-src="/fragments/requests/${encodeURIComponent(request)}/folds/${encodeURIComponent(fold)}"></div>`;
+// A closed fold's contents, not rendered (page.ts renders them once it opens); loading: open, waiting for what it reads.
+export function lazyBox(loading = false): Html {
+  return html`<div class="lazy"${loading ? html` data-loading` : null}></div>`;
 }

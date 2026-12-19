@@ -9,8 +9,9 @@ import { patchFindings } from "../state/findings.ts";
 import { isAnswered } from "../state/landing.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
-import { bugUrl, descriptionLeftOut, hasBug, phabUrl } from "./pages/common.ts";
-import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "./pages/remarkup.ts";
+import { descriptionLeftOut, hasBug } from "../view/model/common.ts";
+import { bugUrl, phabUrl } from "../view/html/links.ts";
+import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "../view/html/remarkup.ts";
 
 export interface AnnotationComment {
   id: string;

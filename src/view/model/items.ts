@@ -1,6 +1,6 @@
 // A request's work items, its pushes, jobs and ⚑s, as data: what `ui.ts <request>` and `ui.ts <request> <item>` show.
 import { flagItemOf, flagText } from "./flags.ts";
-import { groupLabel, isDropped, itemShortName, jobLabel, jobsOf, pushName, pushStatus, refusedOf, type StateClass } from "../../server/pages/common.ts";
+import { groupLabel, isDropped, itemShortName, jobLabel, jobsOf, pushName, pushStatus, refusedOf, type StateClass } from "./common.ts";
 import type { InvestigateReport, ItemState, ItemView, JobView, NeedsUser, PatchView, PushView, RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { BUCKETS, itemBucket, itemStatus, type Bucket, type ItemStatus } from "./progress.ts";

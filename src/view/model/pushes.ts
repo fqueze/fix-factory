@@ -3,7 +3,7 @@
 // diffs of what changed are read when it opens (pushExtras: GET /api/requests/<id>/pushes/<push>/extras).
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { groupLabel, jobsOf, patchTitle, plural, pushName, pushStatus, pushUrl, regressionStatus, requestName } from "../../server/pages/common.ts";
+import { groupLabel, jobsOf, patchTitle, plural, pushName, pushStatus, pushUrl, regressionStatus, requestName } from "./common.ts";
 import { SUBMIT_HOLD_MS, TERMINAL } from "../../orchestrator/next.ts";
 import { shortHash } from "../../orchestrator/plan.ts";
 import { outOfLatestFix } from "../../state/patch-ids.ts";

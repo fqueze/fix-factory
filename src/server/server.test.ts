@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createFactoryServer } from "./server.ts";
+import { activityHtml } from "../view/html/activity.ts";
+import { pushTasksHtml } from "../view/html/tasks.ts";
 import { taskSetPath } from "../cli/task-set.ts";
 import { fakeTaskSet } from "../../test/fixtures/try/task-set.ts";
 import { FixtureStateSource, MemoryCommandSink, MemoryStateSource } from "./state-source.ts";
@@ -58,67 +60,32 @@ function post(body: string, type: string, headers: Record<string, string> = {}) 
   return fetch(`${base}/api/commands`, { method: "POST", body, headers: { "Content-Type": type, ...headers }, redirect: "manual" });
 }
 
-// A page with its folds' contents, fetched as client.js does when they open.
-async function withFolds(base: string, page: string): Promise<string> {
-  const srcs = [...page.matchAll(/<div class="lazy" data-src="([^"]+)"><\/div>/g)].map((m) => m[1].replaceAll("&amp;", "&"));
-  const parts = await Promise.all(srcs.map(async (src) => (await fetch(`${base}${src}`)).text()));
-  return page + parts.join("");
-}
-
 describe("pages", () => {
-  it("serves the overview, the client script and the style sheet", async () => {
+  it("serves the page's shell, its scripts and the style sheet, and the data its script renders", async () => {
     const r = await fetch(`${base}/`);
     assert.equal(r.status, 200);
     assert.match(r.headers.get("content-type")!, /text\/html/);
     const page = await r.text();
-    assert.match(page, /<h2>Active/);
-    // The Profile link points back at the address the browser used.
-    assert.ok(page.includes(encodeURIComponent(`${base}/api/requests/`)));
+    assert.match(page, /<body data-boot="\d+">[^]*<main id="main"><\/main>/);
+    assert.match(page, /<script type="module" src="\/view\/html\/page\.ts"><\/script>/);
     assert.equal((await fetch(`${base}/client.js`)).status, 200);
+    assert.match(await (await fetch(`${base}/view/html/page.ts`)).text(), /export|function/);
     assert.match(await (await fetch(`${base}/style.css`)).text(), /--action-bg/);
+    const o = await (await fetch(`${base}/api/requests`)).json();
+    assert.ok(o.order.active.includes("r-20261005-newtab"));
+    assert.equal(o.requests["r-20261005-newtab"].summary.section, "active");
+    assert.equal(o.strip.maxAgents, 10);
+    assert.ok(Array.isArray(o.onTry));
+    // The Profile links point back at the address the browser used.
+    assert.equal(o.profilerOrigin, "http://localhost:4242");
   });
 
-  it("expands the request named in the URL", async () => {
-    const page = await (await fetch(`${base}/requests/r-20261005-newtab`)).text();
-    assert.match(page, /id="req-r-20261005-newtab" data-request="r-20261005-newtab" data-section="active" open>/);
-    assert.doesNotMatch(page, /Draft reply/, "its rows' contents come when they open");
-    assert.match(await withFolds(base, page), /Draft reply/);
+  it("serves a request's page, and its model", async () => {
+    assert.match(await (await fetch(`${base}/requests/r-20261005-newtab`)).text(), /<main id="main"><\/main>/);
     assert.equal((await fetch(`${base}/requests/r-nope`)).status, 404);
-  });
-
-  it("renders open what the page's cookie says was open, so a reload doesn't flash it collapsed", async () => {
-    const plain = await (await fetch(`${base}/`)).text();
-    const fold = /<details class="[^"]*" id="[^"]*" data-request="r-20261005-newtab"[^]*?<details\b[^>]*\bdata-fold="([^"]+)"/.exec(await (await fetch(`${base}/requests/r-20261005-newtab`)).text())![1];
-    assert.doesNotMatch(plain, /data-request="r-20261005-newtab" data-section="active" open>/);
-    const keys = ["r r-20261005-newtab", `r-20261005-newtab ${fold}`].map(encodeURIComponent).join(",");
-    const page = await (await fetch(`${base}/`, { headers: { cookie: `opened=${encodeURIComponent(keys)}` } })).text();
-    assert.match(page, /data-request="r-20261005-newtab" data-section="active" open>/);
-    assert.match(page, new RegExp(`data-fold="${fold}"[^>]*open>`));
-  });
-
-  it("serves a request's fragment, collapsed or open", async () => {
-    const closed = await (await fetch(`${base}/fragments/requests/r-20261005-newtab`)).text();
-    assert.match(closed, /^<details class="req needs"/);
-    assert.doesNotMatch(closed, /Draft reply/);
-    const open = await (await fetch(`${base}/fragments/requests/r-20261005-newtab?open=1`)).text();
-    assert.match(await withFolds(base, open), /Draft reply/);
-    // A fold's contents alone; one open in the page's cookie comes with the request.
-    const src = /<div class="lazy" data-src="(\/fragments\/requests\/r-20261005-newtab\/folds\/([^"]+))"><\/div>/.exec(open)!;
-    const alone = await (await fetch(`${base}${src[1]}`)).text();
-    assert.doesNotMatch(alone, /<!--fold-->|data-request=/);
-    const cookie = `opened=${encodeURIComponent(encodeURIComponent(`r-20261005-newtab ${decodeURIComponent(src[2])}`))}`;
-    assert.ok((await (await fetch(`${base}/fragments/requests/r-20261005-newtab?open=1`, { headers: { cookie } })).text()).includes(alone));
-    // What the tab asking has open wins over the cookie, which another tab may have written.
-    const closedHere = await (await fetch(`${base}/fragments/requests/r-20261005-newtab?open=1`, { headers: { cookie, "x-opened": "" } })).text();
-    assert.ok(!closedHere.includes(alone));
-    // Told the folds and sections on the way to it (its section here), the same, without rendering the others' contents.
-    const section = [...open.slice(0, src.index).matchAll(/<div class="sec [^"]*" data-fold="([^"]+)"/g)].at(-1)![1];
-    assert.equal(await (await fetch(`${base}${src[1]}?within=${section}`)).text(), alone);
-    // Not told its section (a page whose script predates them): the same, from the whole request.
-    assert.equal(await (await fetch(`${base}${src[1]}?within=`)).text(), alone);
-    assert.equal((await fetch(`${base}/fragments/requests/r-20261005-newtab/folds/nope`)).status, 404);
-    assert.match(await (await fetch(`${base}/fragments/strip`)).text(), /id="strip"[^]*disk <b>[\d.]+ [GT]B<\/b> free/);
-    assert.match(await (await fetch(`${base}/fragments/main`)).text(), /<h2>Active/);
+    const { model, version } = await (await fetch(`${base}/api/requests/r-20261005-newtab/model`)).json();
+    assert.equal(model.id, "r-20261005-newtab");
+    assert.equal(typeof version, "string");
   });
 });
 
@@ -257,7 +224,7 @@ describe("Host check", () => {
   it("links profiles to the factory's own front end, on the host the page was opened with", async () => {
     const own = createFactoryServer({ config: { port: 4300, stackViewerCommand: [], worktreesDir: stateDir, firefoxRepo: stateDir, stateDir, maxAgents: 1, maxBuilds: 1, allowedHosts: ["factory.example"] }, state, sink });
     await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
-    const url = `http://127.0.0.1:${(own.address() as AddressInfo).port}/`;
+    const url = `http://127.0.0.1:${(own.address() as AddressInfo).port}/api/requests`;
     const page = (host: string) =>
       new Promise<string>((done, fail) => {
         const req = request(url, { headers: { Host: host } }, (res) => {
@@ -268,8 +235,9 @@ describe("Host check", () => {
         req.end();
       });
     try {
-      assert.match(await page("localhost:4300"), /href="http:\/\/localhost:4301\/from-url\/http%3A%2F%2Flocalhost%3A4300/);
-      assert.match(await page("factory.example:4300"), /href="http:\/\/factory\.example:4301\/from-url\/http%3A%2F%2Ffactory\.example%3A4300/);
+      // The page links them with the address it was opened with.
+      assert.equal(JSON.parse(await page("localhost:4300")).profilerOrigin, "http://localhost:4301");
+      assert.equal(JSON.parse(await page("factory.example:4300")).profilerOrigin, "http://factory.example:4301");
     } finally {
       await new Promise((done) => own.close(done));
     }
@@ -304,11 +272,12 @@ describe("interdiffs", () => {
     r.patches["p-glean"].interdiffFile = relative(stateDir, join(outside, "secret.diff"));
     r.patches["p-nimbus"].interdiffFile = join(outside, "secret.diff");
     state.set(r);
-    const page = await withFolds(base, await (await fetch(`${base}/fragments/requests/r-20261005-newtab?open=1`)).text());
+    const extras = async (p: string) => (await fetch(`${base}/api/requests/r-20261005-newtab/patches/${p}/extras`)).json();
+    const [ok, glean, nimbus] = [await extras("p-sponsored"), await extras("p-glean"), await extras("p-nimbus")];
     rmSync(outside, { recursive: true, force: true });
-    assert.match(page, /<span class="a">\+inside the state dir<\/span>/);
-    assert.doesNotMatch(page, /\+secret/);
-    assert.equal((page.match(/can't be read/g) ?? []).length, 2);
+    assert.equal(ok.interdiff, "+inside the state dir\n");
+    assert.equal(glean.interdiff, null, "can't be read");
+    assert.equal(nimbus.interdiff, null);
   });
 });
 
@@ -367,7 +336,9 @@ describe("agent activity, transcript and profile", () => {
   });
 
   it("shows an agent's run as a conversation, from its prompt, with a link to its transcript", async () => {
-    const h = await (await fetch(`${bases[0]}${R}/j-inv-spinner/activity`)).text();
+    // As the page renders it.
+    const activity = async (job: string) => activityHtml("r-20261013-tab-failures", job, await (await fetch(`${bases[0]}${R}/${job}/activity`)).json(), Date.parse("2026-10-15T09:00:00Z")).value;
+    const h = await activity("j-inv-spinner");
     assert.doesNotMatch(h, /running for|tool calls ·/, "its line says it already");
     assert.match(h, /<div class="convo"><div class="turn user prompt" data-expand title="Click to expand"><div class="md"><p>Fix browser_tabSpinner\.js\.<\/p><\/div><\/div><div class="turn agent"><div class="md"><p>I&#39;ll start by reading the test\.<\/p><\/div><\/div>/);
     assert.match(h, /<details class="call" data-more="call-t3"><summary><b>Bash<\/b> <span class="mono">\.\/mach test browser\/base\/content\/test\/tabs\/browser_tabSpinner\.js --repeat 20<\/span>/);
@@ -375,7 +346,7 @@ describe("agent activity, transcript and profile", () => {
     assert.match(h, /<div class="turn agent"><div class="md"><p>The spinner waits on a paint that never comes in headless mode\.<\/p><\/div><\/div><div class="sub">working <span data-since/);
     assert.ok(h.includes(`href="${R}/j-inv-spinner/transcript"`));
     assert.doesNotMatch(h, />Profile</, "its cost, on its line, opens its profile");
-    assert.match(await (await fetch(`${bases[0]}${R}/j-recover/activity`)).text(), /No output yet/);
+    assert.match(await activity("j-recover"), /No output yet/);
     assert.equal((await fetch(`${bases[0]}${R}/j-nope/activity`)).status, 404);
   });
 
@@ -462,6 +433,8 @@ describe("GET /api/requests/:id/jobs/:job/log and mach-profile-<n>", () => {
 });
 
 describe("GET /api/requests/:id/pushes/:push/tasks", () => {
+  // As the page renders them.
+  const shown = async (url: string) => pushTasksHtml(await (await fetch(url)).json()).value;
   it("lays out what a planned push would run, from its latest dry run", async () => {
     const ID = "r-20261014-extensions-xpcshell";
     const r = structuredClone(state.getRequest(ID)!);
@@ -470,7 +443,7 @@ describe("GET /api/requests/:id/pushes/:push/tasks", () => {
     const dir = join(stateDir, "jobs", "j-dry");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "out.log"), JSON.stringify({ command: ["./mach", "try", "fuzzy"], taskCount: 2, tasks: ["test-b", "test-a"], tryTaskConfig: {}, commits: [], warnings: ["2 labels are chunk patterns"] }));
-    const page = await (await fetch(`${base}/api/requests/${ID}/pushes/unskip/tasks`)).text();
+    const page = await shown(`${base}/api/requests/${ID}/pushes/unskip/tasks`);
     assert.match(page, /<th>Other <span class="btype">opt<\/span><\/th><td><span class="job" title="test-a">test-a<\/span> <span class="job" title="test-b">test-b<\/span>/);
     // Made: each run in Treeherder's colours, a retry a run too, linked to it there; one not scheduled yet plain.
     const run = (id: number, name: string, state: string, result: string, retry = 0) => ({ id, job_type_name: name, state, result, task_id: `T${id}`, retry_id: retry }) as TreeherderJob;
@@ -478,7 +451,7 @@ describe("GET /api/requests/:id/pushes/:push/tasks", () => {
     r.pushes.unskip = { ...r.pushes.unskip, rev: "fed" };
     r.jobs["j-dry"] = { ...r.jobs["j-dry"], job: "j-dry" };
     state.set(r);
-    const made = await (await fetch(`${base}/api/requests/${ID}/pushes/unskip/tasks`)).text();
+    const made = await shown(`${base}/api/requests/${ID}/pushes/unskip/tasks`);
     const a = (id: number, cls: string, title: string, retry = 0) => `<a class="job ${cls}" href="https://treeherder.mozilla.org/jobs?repo=try&amp;revision=fed&amp;selectedTaskRun=T${id}.${retry}" target="_blank" rel="noopener" title="${title}">`;
     assert.ok(made.includes(`<td>${a(2, "success", "test-a: success")}test-a</a> ${a(1, "retry", "test-b: retry")}test-b</a> ${a(3, "running", "test-b: running", 1)}test-b</a></td>`), made);
     rmSync(dir, { recursive: true, force: true });
@@ -498,7 +471,7 @@ describe("GET /api/requests/:id/pushes/:push/tasks", () => {
     mkdirSync(dir, { recursive: true });
     const tasks = ["test-linux2404-64/debug-xpcshell-*"];
     writeFileSync(join(dir, "out.log"), JSON.stringify({ command: ["./mach", "try", "fuzzy"], taskCount: 1, tasks, tryTaskConfig: { tasks }, commits: [], warnings: [] }));
-    const page = await (await fetch(`${base}/api/requests/${ID}/pushes/unskip/tasks`)).text();
+    const page = await shown(`${base}/api/requests/${ID}/pushes/unskip/tasks`);
     assert.match(page, /<th>Linux <span class="btype">debug<\/span><\/th><td><span class="job" title="build-linux64\/debug">B<\/span>/);
     assert.match(page, /<th>Linux 24\.04 <span class="btype">debug<\/span><\/th><td><span class="jgroup">X\( <span class="job"[^>]*>X1<\/span> <span class="job"[^>]*>X2<\/span> \)/);
     assert.equal((await fetch(`${base}/api/requests/${ID}/pushes/nope/tasks`)).status, 404);

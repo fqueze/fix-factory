@@ -13,11 +13,11 @@ import { jobDir } from "../state/jobs.ts";
 import type { FactoryConfig, JobView, PatchView, PushView, RequestState } from "../types.ts";
 import { HostCheck } from "./host-check.ts";
 import { commandsFromForm, validateCommand } from "./commands.ts";
-import { conversationOf, renderActivity, type Activity } from "./pages/activity.ts";
-import { AGENT_PATH, enterBugUrl, type RenderContext } from "./pages/common.ts";
-import { readFeedback, renderFeedback } from "./pages/feedback.ts";
-import { renderMain, renderOnTry, renderOverview, renderStrip } from "./pages/overview.ts";
-import { renderRequest } from "./pages/request.ts";
+import { buildActivity, conversationOf, type Activity } from "../view/model/activity.ts";
+import { enterBugUrl } from "../view/model/common.ts";
+import { AGENT_PATH } from "../view/html/links.ts";
+import { buildFeedback, readFeedback } from "../view/model/feedback.ts";
+import { buildStrip, onTry } from "../view/model/overview.ts";
 import { buildRequestProfile } from "./request-profile.ts";
 import type { NetEntry } from "../lib/netlog.ts";
 import { buildPatchView, buildPushView, buildStackReview, isRevName, sendFromReviewBar, takesAnnotations, type Served } from "./stack-review.ts";
@@ -26,7 +26,7 @@ import { reviewApi, reviewPages, type ReviewPages } from "./review-pages.ts";
 import { fingerprinter } from "../lib/fingerprint.ts";
 import { filedBugs, matchFiledBugs, settledKeys, type FiledBug, type PendingDraft } from "./bug-match.ts";
 import { AGENT_FILE_CSP, AGENT_FILES, agentFilePath, itemFilePath, renderAgentFile, type AgentFile } from "./agent-files.ts";
-import { pushTasks } from "./pages/tasks.ts";
+import { buildPushTasks } from "../view/model/tasks.ts";
 import { defaultDeps, fetchJobs, fetchPush, type DryRunResult, type TreeherderJob } from "../cli/try.ts";
 import { dryRunJobs, type TryJob } from "../cli/task-set.ts";
 import { pageCommandId, type CommandInput } from "../state/commands.ts";
@@ -123,7 +123,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   const bootId = String(now());
   // client.js reloads a page served by an earlier run of the server once it hears this one's id.
   const stackViewer = opts.config.stackViewerCommand ?? viewerCommand(opts.config.stateDir, "stack-viewer");
-  const page = (text: string) => text.replace("<body>", `<body data-boot="${bootId}">`);
+  const shell = () => readFileSync(join(import.meta.dirname, "shell.html"), "utf8").replace("<body>", `<body data-boot="${bootId}">`);
   // The jobs of dry runs that didn't record them, by dry run job: reading a task set takes a while.
   const pushJobs = new Map<string, TryJob[] | undefined>();
   const pushCommits = new Map<string, { sha: string; subject: string }[]>();
@@ -364,7 +364,6 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   // What a review page's annotations are made from, when its stack-viewer takes them.
   async function annotationIo(r: RequestState, req: IncomingMessage): Promise<AnnotationIo | undefined> {
     if (!(await takesAnnotations(stackViewer))) return undefined;
-    const c = ctx(req);
     return {
       git,
       fingerprint,
@@ -372,7 +371,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
         const text = readData(`requests/${r.id}/reports/${job}.json`);
         return text === undefined ? undefined : JSON.parse(text);
       },
-      bugUrl: (d) => enterBugUrl(d, c),
+      bugUrl: (d) => enterBugUrl(d, opts.config),
     };
   }
 
@@ -400,10 +399,6 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return dryRunCommits.get(dry.job);
   }
 
-  function readInterdiff(p: PatchView): string | undefined {
-    return p.interdiffFile === undefined ? undefined : readData(p.interdiffFile);
-  }
-
   function readData(path: string): string | undefined {
     try {
       const root = realpathSync(opts.config.stateDir);
@@ -420,7 +415,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   }
 
   // The agent's out.log (stream-json) and prompt.md as a conversation, with links to its transcript and profile.
-  function activity(request: string, job: JobView, req: IncomingMessage): Activity | undefined {
+  function activity(job: JobView): Activity | undefined {
     const dir = jobDir(opts.config.stateDir, job.job);
     let log: string;
     try {
@@ -493,28 +488,8 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   }
   const allowedOrigin = profilerOrigin;
 
-  // What the page had open ("r <request>" and "<request> <fold>", comma-separated): for a fragment, what its tab
-  // sends (X-Opened); for a page, the cookie client.js keeps, which every tab writes.
-  function openedOf(req: IncomingMessage): { requests: string[]; folds: Map<string, Set<string>> } {
-    const header = req.headers["x-opened"];
-    const cookie = /(?:^|;\s*)opened=([^;]*)/.exec(req.headers.cookie ?? "")?.[1];
-    const text = typeof header === "string" ? header : cookie ? decodeURIComponent(cookie) : "";
-    const keys = text.split(",").filter(Boolean).map(decodeURIComponent);
-    const folds = new Map<string, Set<string>>();
-    for (const k of keys.filter((x) => !x.startsWith("r "))) {
-      const [request, ...fold] = k.split(" ");
-      folds.set(request, (folds.get(request) ?? new Set()).add(fold.join(" ")));
-    }
-    return { requests: keys.filter((x) => x.startsWith("r ")).map((x) => x.slice(2)), folds };
-  }
-
   // What models read besides a request's state.
   function modelEnv(): ModelEnv {
-    const { maxAgents, maxWorktrees, maxBuilds, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl, bugzillaEmail, mozPhab, terminal, diffStat, worktrees } = ctx(undefined);
-    return { maxAgents, maxWorktrees, maxBuilds, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl, bugzillaEmail, mozPhab, terminal, diffStat, worktrees };
-  }
-
-  function ctx(req: IncomingMessage | undefined, open?: string[]): RenderContext {
     // Those running, of every request's jobs (tens of thousands): one pass.
     let runningBuilds = 0;
     let runningAgents = 0;
@@ -527,31 +502,22 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       }
     }
     return {
-      profilerOrigin: req ? profilerOrigin(req) : "",
-      // The profiler front end fetches the profile from the browser, so it needs the
-      // address the browser used, not the interface the server listens on.
-      baseUrl: `http://${req?.headers.host ?? `localhost:${opts.config.port}`}`,
-      now: now(),
       maxAgents: opts.config.maxAgents,
       maxWorktrees: opts.config.maxWorktrees,
       maxBuilds: opts.config.maxBuilds,
       runningBuilds,
       runningAgents,
       planning: opts.state.planning?.(),
-      open,
       bugzillaEmail: opts.config.bugzillaEmail,
       mozPhab: opts.config.mozPhabCommand,
       ...(opts.config.claudeCommand && opts.config.baseRef ? { terminal: { firefoxRepo: opts.config.firefoxRepo, worktreesDir: opts.config.worktreesDir, baseRef: opts.config.baseRef, claude: opts.config.claudeCommand.join(" ") } } : {}),
-      interdiff: readInterdiff,
       pushCommits: pushCommitsOf,
       // As the planner's: an open request whose work item for it you didn't drop.
       testElsewhere: (test, request) =>
         opts.state.listRequests().find((x) => x.id !== request && x.step !== "done" && x.kind !== "unrouted" && Object.values(x.items).some((i) => i.state !== "handed back" && i.group.tests.includes(test))),
       commitTitle,
-      activity: (request, job) => renderActivity(request, job, activity(request, job, req!), ctx(req)),
       sessionCost,
       diffStat,
-      commitDiff,
       fingerprint,
       landoUrl,
       readData,
@@ -603,37 +569,19 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       throw new HttpError(405, "method not allowed");
     }
 
-    if (path === "/") {
-      const opened = openedOf(req);
-      return send(res, 200, "text/html; charset=utf-8", page(renderOverview(opts.state.listRequests(), { ...ctx(req, opened.requests), openFolds: opened.folds })));
+    // The page: a shell its script fills from the data below (src/view/html/page.ts).
+    if (path === "/" || path === "/feedback") {
+      return send(res, 200, "text/html; charset=utf-8", shell());
     }
     if ((m = path.match(/^\/requests\/([^/]+)$/))) {
-      const id = decodeURIComponent(m[1]);
-      getRequest(id);
-      const opened = openedOf(req);
-      return send(res, 200, "text/html; charset=utf-8", page(renderOverview(opts.state.listRequests(), { ...ctx(req, [id, ...opened.requests]), openFolds: opened.folds })));
-    }
-    if ((m = path.match(/^\/fragments\/requests\/([^/]+)$/))) {
-      const id = decodeURIComponent(m[1]);
-      const r = getRequest(id);
-      return send(res, 200, "text/html; charset=utf-8", renderRequest(r, { ...ctx(req), openFolds: openedOf(req).folds }, url.searchParams.get("open") === "1").value);
-    }
-    // A fold's contents, when it opens: the request rendered with it alone marked.
-    if ((m = path.match(/^\/fragments\/requests\/([^/]+)\/folds\/([^/]+)$/))) {
-      const r = getRequest(decodeURIComponent(m[1]));
-      const fold = decodeURIComponent(m[2]);
-      const within = url.searchParams.has("within") ? new Set(url.searchParams.getAll("within")) : undefined;
-      const render = (within?: Set<string>) => /<!--fold-->([^]*?)<!--\/fold-->/.exec(renderRequest(r, { ...ctx(req), openFolds: openedOf(req).folds, onlyFold: fold, ...(within ? { onlyFoldWithin: within } : {}) }, true).value);
-      // A page whose script predates sections in "within" names none: the whole request then.
-      const cut = render(within) ?? (within ? render() : null);
-      if (!cut) throw new HttpError(404, "no such fold");
-      return send(res, 200, "text/html; charset=utf-8", cut[1]);
+      getRequest(decodeURIComponent(m[1]));
+      return send(res, 200, "text/html; charset=utf-8", shell());
     }
     // The requests' summaries, in the overview's order, each with its model's version.
     if (path === "/api/requests") {
       const all = opts.state.listRequests();
       const requests = Object.fromEntries(all.map((r) => [r.id, { version: modelOf(r).version, summary: modelOf(r).model.summary }]));
-      return send(res, 200, "application/json", JSON.stringify({ profilerOrigin: profilerOrigin(req), order: overviewOrder(all), requests }));
+      return send(res, 200, "application/json", JSON.stringify({ profilerOrigin: profilerOrigin(req), order: overviewOrder(all), requests, strip: buildStrip(all, modelEnv()), onTry: onTry(all, landoUrl) }));
     }
     if ((m = path.match(/^\/api\/requests\/([^/]+)\/model$/))) {
       const { model, version } = modelOf(getRequest(decodeURIComponent(m[1])));
@@ -657,26 +605,18 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     if ((m = path.match(/^\/view\/html\/([\w-]+)\.ts$/))) {
       return send(res, 200, "text/javascript; charset=utf-8", viewModule(`html/${m[1]}.ts`));
     }
-    if (path === "/fragments/main") {
-      return send(res, 200, "text/html; charset=utf-8", renderMain(opts.state.listRequests(), { ...ctx(req, url.searchParams.getAll("open")), openFolds: openedOf(req).folds }).value);
-    }
-    if (path === "/feedback") {
+    // The agents' feedback for one of its targets.
+    if (path === "/api/feedback") {
       const target = url.searchParams.get("target") ?? "factory";
       const byTarget = readFeedback(opts.config.stateDir);
       if (!(target in byTarget)) {
         throw new HttpError(404, "unknown feedback target");
       }
-      return send(res, 200, "text/html; charset=utf-8", renderFeedback(byTarget, opts.state.listRequests(), target as keyof typeof byTarget));
-    }
-    if (path === "/fragments/strip") {
-      return send(res, 200, "text/html; charset=utf-8", renderStrip(opts.state.listRequests(), ctx(req)).value);
+      return send(res, 200, "application/json", JSON.stringify(buildFeedback(byTarget, opts.state.listRequests(), target as keyof typeof byTarget)));
     }
     // What the page shows as sent: clicked, not run yet.
     if (path === "/api/pending") {
       return send(res, 200, "application/json", JSON.stringify(opts.sink.pending?.() ?? []));
-    }
-    if (path === "/fragments/on-try") {
-      return send(res, 200, "text/html; charset=utf-8", renderOnTry(opts.state.listRequests(), landoUrl).value);
     }
     if (path === "/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
@@ -751,7 +691,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
         return;
       }
       if (m[3] === "activity") {
-        return send(res, 200, "text/html; charset=utf-8", renderActivity(r.id, job, activity(r.id, job, req), ctx(req)).value);
+        return send(res, 200, "application/json", JSON.stringify(buildActivity(job, activity(job))));
       }
       const transcript = transcriptOf(job);
       if (transcript === undefined) {
@@ -891,7 +831,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       }
       const push = getRequest(decodeURIComponent(m[1])).pushes[decodeURIComponent(m[2])];
       const runs = push.rev ? await runsOf(push) : undefined;
-      return send(res, 200, "text/html; charset=utf-8", pushTasks(d, pushCommits.get(dry.job)!, push.rev && runs ? { rev: push.rev, runs } : undefined).value);
+      return send(res, 200, "application/json", JSON.stringify(buildPushTasks(d, pushCommits.get(dry.job)!, push.rev && runs ? { rev: push.rev, runs } : undefined)));
     }
     if ((m = path.match(/^\/requests\/([^/]+)\/items\/([^/]+)\/file$/))) {
       const request = opts.state.getRequest(decodeURIComponent(m[1]));

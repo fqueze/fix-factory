@@ -6,7 +6,7 @@ import { canRetry } from "../../state/flags.ts";
 import { reviewStatus } from "../../state/approval.ts";
 import type { ItemState, ItemView, JobView, PatchView, RequestState } from "../../types.ts";
 import { flagItemOf, flagText } from "./flags.ts";
-import { actionKind, isDropped, isLandable, jobLabel, jobNoun, modelLabel, refusedOf, scoped, selfReview, type StateClass } from "../../server/pages/common.ts";
+import { actionKind, isDropped, isLandable, jobLabel, jobNoun, modelLabel, refusedOf, scoped, selfReview, type StateClass } from "./common.ts";
 import type { ModelEnv } from "./env.ts";
 
 // What a running job does to its item. Author runs say why they were resumed (purpose.reason).

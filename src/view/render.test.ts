@@ -1,26 +1,29 @@
 import assert from "node:assert/strict";
-import type { PlanningPass } from "../../state/planning-pass.ts";
+import type { PlanningPass } from "../state/planning-pass.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
-import { FixtureStateSource } from "../state-source.ts";
-import { escapeHtml, raw } from "../html.ts";
-import type { JobView, RequestState, StackView } from "../../types.ts";
-import { groupLabel, isLandable, jobLabel, linkify, linkRequestText, pushStatus, stackOfPatch, requestName, type RenderContext } from "./common.ts";
-import { renderOverview, renderRecentPushes, renderStrip } from "./overview.ts";
-import { IDLE, itemBucket, itemSentence, needsYouDetail, progressLine, requestProgress, runningSentence } from "./progress.ts";
-import { itemStatus } from "../../view/model/progress.ts";
-import { configTable, diff, lineDiff, parseConfig, nextPushLine, notStackedHead, renderRequest as render, requestSummary } from "./request.ts";
-import { approvePushControls, flagText, mozPhabCommand } from "./actions.ts";
-import { conversationOf, renderActivity } from "./activity.ts";
-import { ITEM_STATES } from "../commands.ts";
+import { FixtureStateSource } from "../server/state-source.ts";
+import { escapeHtml } from "./html/html.ts";
+import type { JobView, RequestState, StackView } from "../types.ts";
+import { groupLabel, isLandable, jobLabel, pushStatus, stackOfPatch, requestName } from "./model/common.ts";
+import { linkify, linkRequestText } from "./html/links.ts";
+import { approvePushControls, renderActivity, renderOverview, renderRecentPushes, renderRequest, renderStrip, type TestEnv } from "./testkit.ts";
+import { IDLE, itemBucket, needsYouDetail, requestProgress, runningSentence } from "./model/progress.ts";
+import { progressLine } from "./html/progress.ts";
+import { itemStatus } from "./model/progress.ts";
+import { configTable, parseConfig } from "./html/failure.ts";
+import { diff } from "./html/diff.ts";
+import { lineDiff } from "./html/test-plans.ts";
+import { nextPushLine, notStackedHead } from "./model/sections.ts";
+import { requestSummary } from "./model/summary.ts";
+import { flagText, itemSentence, mozPhabCommand } from "./model/flags.ts";
+import { conversationOf } from "./model/activity.ts";
+import { ITEM_STATES } from "../server/commands.ts";
 
-// The parts rendered from the request's model carry their key (data-view), which these assertions don't name.
-const renderRequest = (...a: Parameters<typeof render>) => raw(render(...a).value.replace(/ data-view="[^"]*"/g, ""));
-
-const FIXTURES = resolve(import.meta.dirname, "../../../test/fixtures/server");
+const FIXTURES = resolve(import.meta.dirname, "../../test/fixtures/server");
 const source = new FixtureStateSource(FIXTURES);
-const ctx: RenderContext = {
+const ctx: TestEnv = {
   profilerOrigin: "http://localhost:4242",
   baseUrl: "http://factory:4300",
   now: Date.parse("2026-10-15T09:00:00Z"),
@@ -156,7 +159,7 @@ describe("overview", () => {
     assert.match(page, /<a href="#patch-p-m1">Release the mouse in test_click.html, r=smaug. <span class="sub">· D326001<\/span>/, "a landable patch by its title and revision");
     assert.ok(page.includes(cmd({ cmd: "tell-factory" })));
     assert.match(page, /placeholder="New request, or more for an active one: tell the factory…/, "what it's for: a new request, or more for an active one");
-    assert.match(page, /<link rel="icon" href="data:image\/svg\+xml,[^"]*🏭/);
+    assert.match(readFileSync(resolve(import.meta.dirname, "../server/shell.html"), "utf8"), /<link rel="icon" href="data:image\/svg\+xml,[^"]*🏭/, "its shell");
   });
   it("archives text from the main box that was forwarded, or rephrased after it couldn't be routed, with what became of it", () => {
     assert.ok(page.indexOf("r-20261015-lando-was-down-re-push") > page.indexOf("<h2>Finished"));
@@ -261,7 +264,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.pushes.v.rev = "abc";
     assert.equal(itemStatus(r, i, ctx).text, "waiting for the stack's try push “Verify the stack”");
     delete r.pushes.v.title;
-    assert.equal(itemSentence(r, i, ctx).text.value, "waiting for the stack&#39;s try results");
+    assert.equal(itemStatus(r, i, ctx).text, "waiting for the stack's try results");
   });
 
   it("2. first signal: Revise, while it waits and on a push you declined; not once discarded-and-revised, withdrawn or revised", () => {
@@ -609,7 +612,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.match(summary, /<span class="trust"><a href="\/requests\/[^"]+\/items\/i-idle\/files\/evidence"[^>]*>Evidence<\/a>: log · <span class="bad"><a href="[^"]+\/files\/reproduction"[^>]*>Not reproduced<\/a><\/span>/);
     const ask = asks.slice(asks.indexOf('<div class="ask-you">'));
     assert.doesNotMatch(ask.slice(0, ask.indexOf('<div class="jobctl">')), /Not reproduced/);
-    assert.match(readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8"), /div\.asks > details\.row > summary > \.trust \{ display: block; \}/, "shown closed");
+    assert.match(readFileSync(resolve(import.meta.dirname, "../server/style.css"), "utf8"), /div\.asks > details\.row > summary > \.trust \{ display: block; \}/, "shown closed");
   });
 
   it("a follow-up bug to file: its form, not assigned to you, the box for its number, and Don't file it", () => {
@@ -1458,7 +1461,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     // At the bottom on Phabricator (above a landed one, or nothing): landed from its Lando page; above a revision not
     // known to be landable, not.
     assert.match(h, /<a class="lando" href="https:\/\/lando\.moz\.tools\/D326001\/"[^>]*><span class="landable">landable<\/span><\/a>/);
-    assert.match(readFileSync(resolve(import.meta.dirname, "../style.css"), "utf8"), /\.lando::before \{[^}]*bird_64\.png/);
+    assert.match(readFileSync(resolve(import.meta.dirname, "../server/style.css"), "utf8"), /\.lando::before \{[^}]*bird_64\.png/);
     const landed = structuredClone(get("r-20261001-mouse-button"));
     landed.patches["p-m1"].review!.parent = 326000;
     assert.match(renderRequest(landed, ctx, true).value, /class="lando"/);

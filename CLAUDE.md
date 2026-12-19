@@ -15,11 +15,14 @@ patches on Phabricator. Node 24 + TypeScript, no frameworks, no dependencies bey
 - `src/cli/ui.ts`: where requests stand, as compact text (or `--json`) from the page's models (`src/view/model/`),
   read from the state directory: `node src/cli/ui.ts guide` first, then `ui.ts`, `ui.ts <request> [item]`, `errors`,
   `job`, `history`, `files`, `show`, `search` (`docs/CLI.md`). Use it rather than grepping `events.jsonl`.
-- `src/server/`: the web UI (`pages/request.ts` renders a request, `client.js` the page's script, `style.css`).
+- The web UI: `src/server/server.ts` sends JSON (`docs/API.md`) and the page's shell; the page (`src/view/html/page.ts`)
+  renders the models (`src/view/model/`) with `src/view/html/` in the browser and morphs updates in (`docs/UI.md`);
+  `src/server/client.js` handles clicks, `style.css`.
 - `prompts/*.md` and `schemas/*.json`: each agent's prompt and its report's JSON schema.
   `docs/PROMPTS.md` is generated: run `node src/tools/prompts-doc.ts` after changing a prompt (a test checks it).
 - `docs/`: `CONTRACTS.md` (conventions, state layout, where each file is, worktrees and their slots),
-  `ORCHESTRATOR.md` (the planner's rules) and `CLI.md` (`ui.ts`) are references;
+  `ORCHESTRATOR.md` (the planner's rules), `API.md` (the server's routes), `UI.md` (how the page renders and
+  updates) and `CLI.md` (`ui.ts`) are references;
   `PROMPTS.md` is generated; `MVP.md`, `WORKFLOW.md`, `COMPONENTS.md`, `initial-prompt.md` and `research/` are the
   initial design (historical: the code went further and elsewhere).
 

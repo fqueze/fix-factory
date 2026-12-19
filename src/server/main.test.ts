@@ -53,7 +53,8 @@ after(() => {
 describe("main.ts", () => {
   it("serves the configured state directory and appends commands to commands.jsonl", async () => {
     const { base } = await startMain([]);
-    const r = await fetch(`${base}/`);
+    assert.equal((await fetch(`${base}/`)).status, 200);
+    const r = await fetch(`${base}/api/requests`);
     assert.equal(r.status, 200);
     assert.match(await r.text(), /toolkit\/smoke/);
     assert.equal((await postPresence(base)).status, 200);
@@ -66,7 +67,7 @@ describe("main.ts", () => {
 
   it("serves fixtures with --fixtures and prints commands instead", async () => {
     const { base, stdout } = await startMain(["--fixtures", FIXTURES, "--port", "0"]);
-    assert.match(await (await fetch(`${base}/`)).text(), /data-request="r-20261005-newtab"/);
+    assert.match(await (await fetch(`${base}/api/requests`)).text(), /"r-20261005-newtab"/);
     assert.equal((await postPresence(base)).status, 200);
     // The pipe can deliver the line after the response.
     for (let i = 0; i < 100 && !stdout().includes("\n"); i++) {

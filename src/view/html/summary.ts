@@ -1,5 +1,5 @@
 // A request's line in the overview: its name, its progress and what its own jobs do, what needs you, its cost. Each
-// a part of its own, keyed "<class>:<request>" (data-view): its ⋯ menu and ⚑s, between them, are the server's still.
+// a part of its own, keyed "<class>:<request>" (data-view); its ⋯ menu and ⚑s, between them, are request.ts's.
 import { html, type Html } from "./html.ts";
 import { formatCost } from "./format.ts";
 import { bugUrl, linkRequestText, profileUrl } from "./links.ts";

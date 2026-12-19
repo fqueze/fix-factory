@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFeedback, renderFeedback } from "./feedback.ts";
+import { buildFeedback, parseFeedback } from "./model/feedback.ts";
+import { feedbackHeader, feedbackMain } from "./html/feedback.ts";
+
+// The page as page.ts renders it.
+const renderFeedback = (...a: Parameters<typeof buildFeedback>): string => {
+  const m = buildFeedback(...a);
+  return feedbackHeader(m).value + feedbackMain(m).value;
+};
 
 test("feedback files parse into entries, rendered newest first with their request", () => {
   const entries = parseFeedback("## 2026-10-15T19:50:27.886Z — job j-1\n\nFirst **one**.\n\n## 2026-10-16T10:14:25.294Z — job j-2\n\nSecond\nline.\n");
