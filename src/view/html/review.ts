@@ -23,7 +23,7 @@ const assets = (rev: string) => (name: string) => `/review-assets/${rev}/${name}
 // A stack's page: md-viewer's list of its commits, each one's page fetched when shown, with what sends its comments.
 export async function stackPageHtml(mdv: MdViewer, m: ReviewStack): Promise<string> {
   const page = await mdv.buildStackShell(m.commits, { title: m.title, where: m.where, annotations: m.annotations, pageUrl: (i) => m.pages[i], assetUrl: assets(m.assetRev) });
-  return m.send ? injectSendButton(page, m.send) : page;
+  return m.send ? injectSendButton(page, { ...m.send, ...(m.annotations ? { annotations: m.annotations } : {}) }) : page;
 }
 
 // One commit's page, for a stack page's frame.

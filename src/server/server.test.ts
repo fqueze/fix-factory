@@ -426,7 +426,7 @@ describe("review pages", () => {
     assert.equal(stack.send.stack, "storage-unit");
     assert.equal(stack.send.request, "r-20261010-xpcshell-cwd");
     assert.equal(stack.send.shas[first], "p-prefs");
-    assert.deepEqual(stack.send.annotations, stack.annotations, "the script updates them in place");
+    assert.equal(stack.send.annotations, undefined, "sent once, in annotations");
     assert.deepEqual(stack.annotations.commits[first].status, { kind: "unreviewed", label: "Needs review", tooltip: "Needs your review: Approve is at the end of its page" });
     assert.equal(stack.annotations.commits[first].actions[0].id, "approve");
   });

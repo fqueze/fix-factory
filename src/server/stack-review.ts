@@ -24,8 +24,8 @@ export interface ReviewStack {
   pages: string[]; // each one's page
   assetRev: string;
   annotations: Annotations | null;
-  // Where comments go: the stack's or the patch's; none on a push's view.
-  send?: { request: string; stack?: string; patch?: string; shas: Record<string, PatchId>; annotations?: Annotations; bugDrafts?: Record<PatchId, { summary: string; title: string; patches: PatchId[] }> };
+  // Where comments go: the stack's or the patch's; none on a push's view. Its script updates `annotations` in place.
+  send?: { request: string; stack?: string; patch?: string; shas: Record<string, PatchId>; bugDrafts?: Record<PatchId, { summary: string; title: string; patches: PatchId[] }> };
 }
 
 // One commit's page (GET /api/requests/<id>/review/<sha>): its source and files' versions, its annotation, and whether
@@ -118,7 +118,7 @@ export async function buildStackReview(opts: { repo: string; request: RequestSta
   const open = firstToReview(annotations, shown.map(([sha]) => sha).reverse());
   if (open) annotations.open = open;
   const page = await stackModel({ served: opts.served, dir: opts.repo, range, annotations, shas, listed });
-  return { ...page, send: { request: request.id, stack: stack.id, shas, annotations, bugDrafts: bugDraftsOf(request, Object.values(shas)) } };
+  return { ...page, send: { request: request.id, stack: stack.id, shas, bugDrafts: bugDraftsOf(request, Object.values(shas)) } };
 }
 
 // One patch (a commit in its author's worktree); comments go back to its author.
@@ -130,7 +130,7 @@ export async function buildPatchView(opts: { repo: string; request: RequestState
   const shas = { [patch.sha]: patch.id };
   const annotations = await annotationsReady(request, shas, opts.annotations, `${shortTitle(patch)} — ${requestName(request)}`);
   const page = await stackModel({ served: opts.served, dir: opts.repo, range: `${patch.sha}^..${patch.sha}`, annotations, shas });
-  return { ...page, send: { request: request.id, patch: patch.id, shas, annotations, bugDrafts: bugDraftsOf(request, [patch.id]) } };
+  return { ...page, send: { request: request.id, patch: patch.id, shas, bugDrafts: bugDraftsOf(request, [patch.id]) } };
 }
 
 // What a try push would carry (the dry run's commits, newest first, in the worktree it pushes from), read-only.
