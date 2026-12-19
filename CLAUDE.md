@@ -41,6 +41,9 @@ patches on Phabricator. Node 24 + TypeScript, no frameworks, no dependencies bey
   runs (an agent, a build, a try push); a **test failure** is what a test reported. Never "group" on the page, nor
   "failure" alone for a job that failed. A message says what it waits for or what went wrong, not a list of what it
   might be.
+- Speed: a click, or a change written to the state, shows on the page within 100 ms; a full page load takes under
+  500 ms; over 1 s is broken. A job's end leads to the next job's start within 100 ms. Measure before and after a
+  change that could affect them (headless Firefox for the page).
 - Planner tests use the `Scenario` testkit (`src/orchestrator/testkit.ts`): `settle()` returns the keys of the jobs
   it starts, `complete(key, { output | report })` finishes one.
 
