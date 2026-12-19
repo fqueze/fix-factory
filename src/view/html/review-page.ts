@@ -48,20 +48,57 @@ function failed(e: unknown): void {
   document.body.replaceChildren(pre);
 }
 
+// Commits' data, by their page's path and query, asked for once: the one a stack page opens on as soon as the page
+// knows it, for its frame to find here (ffCommitData) rather than ask the server once its own script loaded.
+const commitData = new Map<string, { data?: ReviewCommit; promise: Promise<ReviewCommit> }>();
+function askCommit(page: string): Promise<ReviewCommit> {
+  let x = commitData.get(page);
+  if (!x) {
+    const entry: { data?: ReviewCommit; promise: Promise<ReviewCommit> } = {
+      promise: fetch(`/api${page}`, { headers: { Accept: "application/json" } }).then(async (r) => {
+        const body = (await r.json()) as ReviewCommit & { error?: string };
+        if (!r.ok) throw new Error(body.error ?? r.statusText);
+        return (entry.data = body);
+      }),
+    };
+    // Failed: asked again by whoever needs it.
+    entry.promise.catch(() => commitData.delete(page));
+    commitData.set(page, (x = entry));
+  }
+  return x.promise;
+}
+(window as unknown as { ffCommitData: (page: string) => ReviewCommit | undefined }).ffCommitData = (page) => commitData.get(page)?.data;
+
+// The commit md-viewer's stack page opens on (stack.js's fromHash): the address's, else the annotations', else the first.
+function openingPage(m: ReviewStack): string | undefined {
+  const n = Number.parseInt(location.hash.slice(1), 10);
+  const open = m.annotations?.open;
+  const i = n >= 1 && n <= m.pages.length ? n - 1 : open ? Math.max(0, m.pages.findIndex((p) => p.includes(`/review/${open}`))) : 0;
+  return m.pages[i];
+}
+
 // md-viewer's stack page fetches its commits' pages as text, ahead of showing them: rendered here.
 function renderCommitPages(): void {
   const fetched = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (url.origin !== location.origin || !COMMIT.test(url.pathname)) return fetched(input, init);
-    return fetched(`/api${url.pathname}${url.search}`, { headers: { Accept: "application/json" } })
-      .then(async (r) => {
-        const body = (await r.json()) as ReviewCommit & { error?: string };
-        if (!r.ok) throw new Error(body.error ?? r.statusText);
-        return commitPageHtml(mdv, body);
-      })
+    return askCommit(`${url.pathname}${url.search}`)
+      .then((body) => commitPageHtml(mdv, body))
       .then((html) => new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   };
+}
+
+// A commit's data: from the stack page holding its frame when it has it, else read now.
+function commitOfPage(): ReviewCommit {
+  const page = `${location.pathname}${location.search}`;
+  let fromStack: ReviewCommit | undefined;
+  try {
+    fromStack = parent !== window ? (parent as unknown as { ffCommitData?: (page: string) => ReviewCommit | undefined }).ffCommitData?.(page) : undefined;
+  } catch {
+    // Not a review page's frame.
+  }
+  return fromStack ?? readSync<ReviewCommit>(`/api${page}`);
 }
 
 // An agent's file, in a sandboxed frame filling the page: it can hold the agent's raw HTML.
@@ -84,12 +121,18 @@ function showSandboxed(html: string): void {
 const data = (window as unknown as { ffData: Promise<unknown> }).ffData;
 try {
   if (COMMIT.test(location.pathname)) {
-    commitPageHtml(mdv, readSync<ReviewCommit>(`/api${location.pathname}${location.search}`)).then(replaceDocument, failed);
+    commitPageHtml(mdv, commitOfPage()).then(replaceDocument, failed);
   } else if (/\/items\/[^/]+\/files?(\/|$)/.test(location.pathname)) {
     data.then((m) => agentFileHtml(mdv, m as AgentFileModel)).then(showSandboxed, failed);
   } else {
-    renderCommitPages();
-    data.then((m) => stackPageHtml(mdv, m as ReviewStack)).then(replaceDocument, failed);
+    data
+      .then((m) => {
+        renderCommitPages();
+        const open = openingPage(m as ReviewStack);
+        if (open) askCommit(open).catch(() => {});
+        return stackPageHtml(mdv, m as ReviewStack);
+      })
+      .then(replaceDocument, failed);
   }
 } catch (e) {
   failed(e);
