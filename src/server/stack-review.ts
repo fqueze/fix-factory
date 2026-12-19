@@ -1,7 +1,7 @@
 import { exec } from "../lib/exec.ts";
 import { makeBase } from "../cli/stack/base.ts";
 import type { PatchId, PatchView, RequestState, StackView } from "../types.ts";
-import { buildAnnotations, type Annotations, type AnnotationIo } from "./review-annotations.ts";
+import { annotationsReady, type Annotations, type AnnotationIo } from "./review-annotations.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import { requestName, shortTitle } from "../view/model/common.ts";
 import type { ReviewPages } from "./review-pages.ts";
@@ -41,8 +41,9 @@ export interface ReviewCommit {
   assetRev: string;
 }
 
-async function stackModel(o: { served: Served; dir: string; range: string; annotations?: Annotations; shas: Record<string, PatchId> }): Promise<ReviewStack> {
-  const { where, commits, shas } = await o.served.pages.stack({ dir: o.dir, range: o.range });
+// `listed`: the range's commits, when already asked for.
+async function stackModel(o: { served: Served; dir: string; range: string; annotations?: Annotations; shas: Record<string, PatchId>; listed?: ReturnType<ReviewPages["stack"]> }): Promise<ReviewStack> {
+  const { where, commits, shas } = await (o.listed ?? o.served.pages.stack({ dir: o.dir, range: o.range }));
   return {
     title: o.range,
     where,
@@ -110,11 +111,13 @@ export async function buildStackReview(opts: { repo: string; request: RequestSta
   const onPage = shown.length ? Object.fromEntries(shown.filter(([sha]) => shas[sha]).map(([sha]) => [sha, shas[sha]])) : shas;
   // The request's name, and the stack's folder when it has several.
   const title = Object.keys(request.stacks).length > 1 && stack.folder ? `${requestName(request)} — ${stack.folder}` : requestName(request);
-  const annotations = buildAnnotations(request, onPage, opts.annotations, title);
+  // From the repository, which has every worktree's commits and branches; read while the annotations are made.
+  const listed = opts.served.pages.stack({ dir: opts.repo, range });
+  listed.catch(() => {});
+  const annotations = await annotationsReady(request, onPage, opts.annotations, title);
   const open = firstToReview(annotations, shown.map(([sha]) => sha).reverse());
   if (open) annotations.open = open;
-  // From the repository, which has every worktree's commits and branches.
-  const page = await stackModel({ served: opts.served, dir: opts.repo, range, annotations, shas });
+  const page = await stackModel({ served: opts.served, dir: opts.repo, range, annotations, shas, listed });
   return { ...page, send: { request: request.id, stack: stack.id, shas, annotations, bugDrafts: bugDraftsOf(request, Object.values(shas)) } };
 }
 
@@ -125,7 +128,7 @@ export async function buildPatchView(opts: { repo: string; request: RequestState
     throw new Error(`not a revision name: ${patch.sha}`);
   }
   const shas = { [patch.sha]: patch.id };
-  const annotations = buildAnnotations(request, shas, opts.annotations, `${shortTitle(patch)} — ${requestName(request)}`);
+  const annotations = await annotationsReady(request, shas, opts.annotations, `${shortTitle(patch)} — ${requestName(request)}`);
   const page = await stackModel({ served: opts.served, dir: opts.repo, range: `${patch.sha}^..${patch.sha}`, annotations, shas });
   return { ...page, send: { request: request.id, patch: patch.id, shas, annotations, bugDrafts: bugDraftsOf(request, [patch.id]) } };
 }

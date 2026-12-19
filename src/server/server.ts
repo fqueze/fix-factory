@@ -14,7 +14,7 @@ import type { FactoryConfig, JobView, PatchView, PushView, RequestState } from "
 import { HostCheck } from "./host-check.ts";
 import { commandsFromForm, validateCommand } from "./commands.ts";
 import { buildActivity, conversationOf, type Activity } from "../view/model/activity.ts";
-import { enterBugUrl } from "../view/model/common.ts";
+import { enterBugUrl, renderScope } from "../view/model/common.ts";
 import { AGENT_PATH } from "../view/html/links.ts";
 import { buildFeedback, readFeedback } from "../view/model/feedback.ts";
 import { buildStrip, onTry } from "../view/model/overview.ts";
@@ -23,7 +23,10 @@ import type { NetEntry } from "../lib/netlog.ts";
 import { buildPatchView, buildPushView, buildStackReview, isRevName, type ReviewCommit, type Served } from "./stack-review.ts";
 import { commitAnnotation, gitIn, type AnnotationIo } from "./review-annotations.ts";
 import { reviewApi, reviewPages, type ReviewPages } from "./review-pages.ts";
-import { fingerprinter } from "../lib/fingerprint.ts";
+import { fingerprintLater, fingerprintNow } from "../lib/fingerprint.ts";
+import { GitAnswers, namesShasOnly } from "./git-answers.ts";
+import { Spawner } from "../lib/spawner.ts";
+import type { Fingerprint } from "../state/approval.ts";
 import { filedBugs, matchFiledBugs, settledKeys, type FiledBug, type PendingDraft } from "./bug-match.ts";
 import { AGENT_FILES, agentFileModel, agentFilePath, itemFilePath, type AgentFile } from "./agent-files.ts";
 import { currentModule, reviewLibFile } from "./review-lib.ts";
@@ -236,6 +239,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     sseClientCount: () => sseClients.size,
     close(callback?: (err?: Error) => void) {
       unsubscribe();
+      spawner.stop();
       clearInterval(heartbeat);
       toTell.clear();
       for (const res of sseClients) {
@@ -340,26 +344,33 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return undefined;
   }
 
+  // What git says of commits, which never changes: kept, on disk too (git-answers.ts).
+  const answers = new GitAnswers(join(opts.config.stateDir, "cache", "review"));
+  setTimeout(() => answers.prune(), 60_000).unref();
+  setInterval(() => answers.prune(), 86_400_000).unref();
+  const repo = opts.config.firefoxRepo;
+  const spawner = new Spawner();
   // A patch you approved is still approved once rebased: same fingerprint.
-  const fingerprint = fingerprinter(opts.config.firefoxRepo);
-  // What annotations ask git (diffs and messages between shas, a sha's files) never changes: kept, up to a bound.
-  const gitOnce = gitIn(opts.config.firefoxRepo);
-  const gitKept = new Map<string, string | undefined>();
-  const git: AnnotationIo["git"] = (args) => {
-    const k = args.join("\0");
-    if (!gitKept.has(k)) {
-      gitKept.set(k, gitOnce(args));
-      if (gitKept.size > 20_000) gitKept.delete(gitKept.keys().next().value!);
-    }
-    return gitKept.get(k);
-  };
+  const fingerprint: Fingerprint = (sha) =>
+    /^[0-9a-f]{7,40}$/.test(sha)
+      ? answers.ask({ key: `fingerprint\0${sha}`, kept: sha.length === 40, sync: () => fingerprintNow(repo, sha), async: () => fingerprintLater(repo, sha, (cmd, o) => spawner.exec(cmd, o)) })
+      : undefined;
+  // What annotations ask git: diffs and messages between shas, a sha's files.
+  const gitNow = gitIn(repo);
+  const git: AnnotationIo["git"] = (args) =>
+    answers.ask({
+      key: `git\0${args.join("\0")}`,
+      kept: namesShasOnly(args),
+      sync: () => gitNow(args),
+      async: () => spawner.exec(["git", ...args], { cwd: repo }).then((r) => (r.code === 0 ? r.stdout : undefined)),
+    });
 
   // What the review pages show, read with md-viewer's API when the stack-viewer has one (review-pages.ts).
   const pagesByRev = new Map<string, ReviewPages>();
   async function served(r: RequestState): Promise<Served | undefined> {
     const found = await reviewApi(stackViewer);
     if (!found) return undefined;
-    if (!pagesByRev.has(found.rev)) pagesByRev.set(found.rev, reviewPages(found.api));
+    if (!pagesByRev.has(found.rev)) pagesByRev.set(found.rev, reviewPages(found.api, found.rev, answers));
     return {
       pages: pagesByRev.get(found.rev)!,
       rev: found.rev,
@@ -374,6 +385,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return {
       git,
       fingerprint,
+      ready: (build) => answers.ready(build),
       report: (job) => {
         const k = `${r.id}/${job}`;
         if (!reports.has(k)) {
@@ -600,7 +612,9 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       const annotated = url.searchParams.get("a") === "1";
       const sha = t.sha;
       const commit = await viewer(s.pages.commit({ dir: opts.config.firefoxRepo, sha }));
-      return { ...commit, annotated, annotation: annotated && patch ? commitAnnotation(request, patch, sha, annotationIo(request)) : null, sendBar: annotated && patch !== undefined, assetRev: s.rev } satisfies ReviewCommit;
+      const io = annotationIo(request);
+      const annotation = annotated && patch ? await answers.ready(() => renderScope(() => commitAnnotation(request, patch, sha, io))) : null;
+      return { ...commit, annotated, annotation, sendBar: annotated && patch !== undefined, assetRev: s.rev } satisfies ReviewCommit;
     }
     if (t.patch) {
       const s = await servedOrFail(request);

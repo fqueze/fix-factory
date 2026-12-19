@@ -60,9 +60,35 @@ function bounded<V>(max: number) {
   };
 }
 
-export function reviewPages(api: ReviewApi) {
+// Where what a sha names is kept beyond this process (git-answers.ts): its source and its files' versions.
+export interface Kept {
+  peek(key: string): string | undefined;
+  keep(key: string, value: string): void;
+}
+
+export function reviewPages(api: ReviewApi, rev: string, kept?: Kept) {
   const sources = bounded<Patch>(2000);
   const versions = bounded<Record<string, unknown>>(300);
+  const keptSource = (sha: string) => kept?.peek(`source\0${rev}\0${sha}`);
+  const keptVersions = (sha: string) => {
+    const text = kept?.peek(`versions\0${rev}\0${sha}`);
+    return text === undefined ? undefined : (JSON.parse(text) as Record<string, unknown>);
+  };
+  // Those of the commits not known yet, read at once: two git processes for them all.
+  async function readVersions(stack: Stack, patches: Patch[]): Promise<void> {
+    const missing = patches.filter((p) => {
+      if (versions.has(p.sha)) return false;
+      const k = keptVersions(p.sha);
+      if (k) versions.set(p.sha, k);
+      return !k;
+    });
+    if (!missing.length) return;
+    const read = await api.readFileVersions(stack, missing);
+    missing.forEach((p, i) => {
+      versions.set(p.sha, read[i]);
+      if (/^[0-9a-f]{40}$/.test(p.sha)) kept?.keep(`versions\0${rev}\0${p.sha}`, JSON.stringify(read[i]));
+    });
+  }
   const stacks = new Map<string, Promise<Stack>>();
 
   function stackIn(dir: string): Promise<Stack> {
@@ -78,8 +104,18 @@ export function reviewPages(api: ReviewApi) {
   }
 
   async function read(stack: Stack, commits: { sha: string; label: string }[]): Promise<Patch[]> {
-    const missing = commits.filter((c) => !sources.has(c.sha));
-    if (missing.length) for (const p of await api.readStack(stack, missing)) sources.set(p.sha, p);
+    const missing = commits.filter((c) => {
+      if (sources.has(c.sha)) return false;
+      const source = keptSource(c.sha);
+      if (source !== undefined) sources.set(c.sha, { sha: c.sha, label: c.label, source });
+      return source === undefined;
+    });
+    if (missing.length) {
+      for (const p of await api.readStack(stack, missing)) {
+        sources.set(p.sha, p);
+        if (/^[0-9a-f]{40}$/.test(p.sha)) kept?.keep(`source\0${rev}\0${p.sha}`, p.source);
+      }
+    }
     return commits.map((c) => ({ ...sources.get(c.sha)!, label: c.label }));
   }
 
@@ -95,7 +131,7 @@ export function reviewPages(api: ReviewApi) {
     async commit(o: { dir: string; sha: string }): Promise<{ sha: string; label: string; source: string; versions: Record<string, unknown> }> {
       const stack = await stackIn(o.dir);
       const [patch] = await read(stack, [{ sha: o.sha, label: o.sha.slice(0, 12) }]);
-      if (!versions.has(o.sha)) versions.set(o.sha, (await api.readFileVersions(stack, [patch]))[0]);
+      await readVersions(stack, [patch]);
       return { sha: patch.sha, label: patch.label, source: patch.source, versions: versions.get(o.sha)! };
     },
   };

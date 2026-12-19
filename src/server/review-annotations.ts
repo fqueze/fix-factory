@@ -55,6 +55,14 @@ export interface AnnotationIo {
   fingerprint: Fingerprint;
   report: (job: JobId) => unknown;
   bugUrl: (draft: BugDraft) => string; // its prefilled enter_bug.cgi
+  // `build`'s result once git has answered what it asks (git-answers.ts), without blocking; by default `build()`.
+  ready?: <T>(build: () => T) => Promise<T>;
+}
+
+// The annotations of a page's commits, built once git answered what they ask.
+export function annotationsReady(r: RequestState, commits: Record<string, PatchId>, io: AnnotationIo, title?: string): Promise<Annotations> {
+  const build = () => buildAnnotations(r, commits, io, title);
+  return io.ready ? io.ready(build) : Promise.resolve(build());
 }
 
 // Commits by full sha, each with its patch.
