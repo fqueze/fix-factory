@@ -72,11 +72,10 @@ max-age a day.
 ### POST /api/commands
 Appends commands to `commands.jsonl` (what the page's buttons do). Body either:
 - `application/json`: one command object or an array (all validated before any is appended);
-- a form: `command` (repeatable, each a JSON command; `text`/`bugOrText` fields fill them in), `back` (local path
-  to redirect to).
+- a form: `command` (repeatable, each a JSON command; `text`/`bugOrText` fields fill them in).
 
 Header `X-Send-Key` (16 hex digits, from `send.js`): a resend with the same key is answered without appending again.
-Returns JSON `{ok: true, appended: n}` if JSON was sent or accepted, else 303 to `back` (default `/`).
+Returns JSON `{ok: true, appended: n}`.
 Errors: 403 from another origin (or `Sec-Fetch-Site: cross-site`), 415 other content types, 400 bad JSON, no
 command, an invalid command (its message), a bad `X-Send-Key`.
 

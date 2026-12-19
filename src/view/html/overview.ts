@@ -69,7 +69,7 @@ export function mainHtml(order: Overview, summaries: Record<string, RequestSumma
   const shown = order.finished.filter((id, i) => i < FINISHED_SHOWN || recent(summaries[id]));
   const rest = order.finished.filter((id) => !shown.includes(id));
   const finished = order.finished.length + order.unrouted.length;
-  return html`<form class="ask cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory" }], "/")}<textarea class="oneline" name="text" required rows="1" placeholder="New request, or more for an active one: tell the factory… (e.g. “burn down dom/base/test”, or “Lando was down this morning, re-push what failed”)"></textarea><button class="btn">Send</button></form>
+  return html`<form class="ask cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory" }])}<textarea class="oneline" name="text" required rows="1" placeholder="New request, or more for an active one: tell the factory… (e.g. “burn down dom/base/test”, or “Lando was down this morning, re-push what failed”)"></textarea><button class="btn">Send</button></form>
 
   ${onTryHtml(onTry)}
 
@@ -77,9 +77,7 @@ export function mainHtml(order: Overview, summaries: Record<string, RequestSumma
   <div class="simple" id="section-queued">${queued.map(
     (s) =>
       html`<div class="row" data-request="${s.id}" data-section="queued"><span class="grow"><b>${s.name}</b> <span class="sub">· ${s.unrouted ? "not routed yet, " : ""}waits for an agent slot</span></span><form class="inline cmd" method="post" action="/api/commands">${commandFields(
-        [{ cmd: "start-now", request: s.id }],
-        "/",
-      )}<button class="btn small">Start now</button></form></div>`,
+        [{ cmd: "start-now", request: s.id }])}<button class="btn small">Start now</button></form></div>`,
   )}</div>` : null}
 
   <h2>Active requests <span class="count">${order.active.length}</span></h2>

@@ -5,13 +5,12 @@
 import { html, join, type Html } from "./html.ts";
 import { commandFields, PHAB_ICON } from "./forms.ts";
 import { formatDate } from "./format.ts";
-import { phabUrl, requestUrl } from "./links.ts";
+import { phabUrl } from "./links.ts";
 import { md } from "./md.ts";
 import type { TestPlans } from "../model/test-plans.ts";
 import { jobLine, type BodyEnv } from "./bodies.ts";
 
 export function testPlansPanel(m: TestPlans, env: BodyEnv): Html {
-  const back = requestUrl(m.request);
   const form = `tp-send-${m.request}-${m.stack}`;
   // Rendered once the panel opens.
   const entries = () => m.entries.map((e) => {
@@ -20,11 +19,11 @@ export function testPlansPanel(m: TestPlans, env: BodyEnv): Html {
     const link = e.revision ? html`<a class="phab" href="${phabUrl(e.revision)}" title="D${e.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null;
     return html`<div class="tp-entry${e.waits ? " tp-done" : null}${e.setting ? " tp-setting" : null}"><label class="tp-check">${box}</label><div class="tp-main"><div class="tp-title">${link}<b>${e.title}</b> ${status}</div>${
       e.text === undefined ? null : html`<div class="testplan">${testPlanBody(e.text, e.sent, e.tests)}</div>`
-    }${e.job ? html`<div class="jobs">${jobLine(m.request, e.job, env)}</div>` : e.revisable ? reviseTestPlanBox(m.request, e.patch, back, undefined, true) : null}</div></div>`;
+    }${e.job ? html`<div class="jobs">${jobLine(m.request, e.job, env)}</div>` : e.revisable ? reviseTestPlanBox(m.request, e.patch, undefined, true) : null}</div></div>`;
   });
   return html`<details class="tp-panel" data-fold="test-plans-${m.stack}" data-view="tp:${m.request}:${m.stack}"><summary class="btn small" title="Review the stack's test plans, and set them on their revisions together">Test plans</summary><div class="tp-backdrop"><div class="tp-box" role="dialog" aria-label="Test plans"><div class="tp-headline"><b>Test plans</b><button type="button" class="btn small tp-close" title="Escape">Close</button></div>${env.lazy(
     `test-plans-${m.stack}`,
-    () => html`<div class="tp-list">${entries()}</div><form class="cmd tp-foot" id="${form}" method="post" action="/api/commands"><input type="hidden" name="back" value="${back}"><button class="btn primary" data-tp-send disabled>${sendTestPlansLabel(0)}</button></form>`,
+    () => html`<div class="tp-list">${entries()}</div><form class="cmd tp-foot" id="${form}" method="post" action="/api/commands"><button class="btn primary" data-tp-send disabled>${sendTestPlansLabel(0)}</button></form>`,
   )}</div></div></details>`;
 }
 
@@ -39,8 +38,8 @@ export function testPlanBody(text: string, sent: { revision: number; text: strin
 }
 
 // copy: the id of the hidden textarea with its text, for its Copy button. oneline: a box of one line, growing as you type.
-export function reviseTestPlanBox(request: string, patch: string, back: string, copy?: string, oneline = false): Html {
-  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-test-plan", request, patch }], back)}${copy ? html`<button type="button" class="btn small" data-copy="${copy}">Copy</button>` : null}<textarea${oneline ? html` class="oneline"` : null} name="text" required rows="${oneline ? 1 : 2}" placeholder="What should change? The agent that wrote it gets this"></textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
+export function reviseTestPlanBox(request: string, patch: string, copy?: string, oneline = false): Html {
+  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-test-plan", request, patch }])}${copy ? html`<button type="button" class="btn small" data-copy="${copy}">Copy</button>` : null}<textarea${oneline ? html` class="oneline"` : null} name="text" required rows="${oneline ? 1 : 2}" placeholder="What should change? The agent that wrote it gets this"></textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
 }
 
 // The lines of b against a's, by their longest common subsequence: runs of kept (=), removed (-) and added (+) lines.

@@ -2,7 +2,7 @@
 import { html, join, type Html } from "./html.ts";
 import { md } from "./md.ts";
 import { commandFields } from "./forms.ts";
-import { itemFileLink, jobUrl, linkify, requestUrl } from "./links.ts";
+import { itemFileLink, jobUrl, linkify } from "./links.ts";
 import { bugBox, commandButton, continueBox, handBackButton } from "./controls.ts";
 import { approveForm } from "./push-rows.ts";
 import { machProfileLinks } from "./bodies.ts";
@@ -28,26 +28,25 @@ export function stackViewerLink(request: string, stack: string, primary = false)
 }
 
 export function control(request: string, c: Control): Html {
-  const back = requestUrl(request);
   switch (c.t) {
     case "cmd":
-      return commandButton(request, c.cmd, c.label, back, c.primary === true, c.tip);
+      return commandButton(request, c.cmd, c.label, c.primary === true, c.tip);
     case "continue":
-      return continueBox(request, c.item, back);
+      return continueBox(request, c.item);
     case "hand-back":
-      return handBackButton(request, c.item, back);
+      return handBackButton(request, c.item);
     case "approve":
-      return approveForm(request, c.approve, back);
+      return approveForm(request, c.approve);
     case "take-it":
-      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "take-it", request, item: c.item }], back)}<button class="btn small primary">Fix it anyway</button></form><form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "hand-back", request, item: c.item }], back)}<button class="btn small">Leave it to them</button></form><form class="inline cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "take-it", request, item: c.item }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="Or tell its author what to do about it (e.g. check whether their patch fixes it)…"></textarea><button class="btn small" title="Works on it, telling its author this">Send</button></form>`;
+      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "take-it", request, item: c.item }])}<button class="btn small primary">Fix it anyway</button></form><form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "hand-back", request, item: c.item }])}<button class="btn small">Leave it to them</button></form><form class="inline cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "take-it", request, item: c.item }])}<textarea class="oneline" name="text" required rows="1" placeholder="Or tell its author what to do about it (e.g. check whether their patch fixes it)…"></textarea><button class="btn small" title="Works on it, telling its author this">Send</button></form>`;
     case "reviewer":
-      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-reviewer", request, patch: c.patch }], back)}<input type="text" name="reviewer" required placeholder="A reviewer or #group Phabricator knows"><button class="btn small">Use it</button></form>`;
+      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-reviewer", request, patch: c.patch }])}<input type="text" name="reviewer" required placeholder="A reviewer or #group Phabricator knows"><button class="btn small">Use it</button></form>`;
     case "link":
       return html`<a class="btn small" href="${c.href}"${c.draft ? html` data-bug-draft="${c.draft}"` : null} target="_blank" rel="noopener">${c.label}</a>`;
     case "bug-box":
-      return bugBox(request, c.patch, back);
+      return bugBox(request, c.patch);
     case "follow-up":
-      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "follow-up-bug", request, item: c.item, key: c.key }], back)}<input type="text" name="bugOrText" required placeholder="Paste the bug number, or tell its author something about it"><button class="btn small" title="A bug number: its author references it. Anything else goes to its author">Send</button></form>`;
+      return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "follow-up-bug", request, item: c.item, key: c.key }])}<input type="text" name="bugOrText" required placeholder="Paste the bug number, or tell its author something about it"><button class="btn small" title="A bug number: its author references it. Anything else goes to its author">Send</button></form>`;
     case "stack-review":
       return stackViewerLink(c.request, c.stack, c.primary === true);
     case "mozphab":
@@ -86,7 +85,7 @@ export function jobLinks(request: string, j: JobRef | undefined, env: ViewEnv): 
 export function flagHtml(request: string, n: Flag, env: ViewEnv): Html {
   if (n.plan) {
     // What you said first, then its answer, what it would do, and what it asks you. Moot once you've done it another way: Dismiss.
-    return html`<div class="action reply" data-key="${n.key}"><span class="flag">You asked</span> ${commandButton(request, { cmd: "dismiss", key: n.key }, "Dismiss", requestUrl(request))}<span class="said clamp1" data-expand title="${n.plan.text}">“${n.plan.text}”</span>${recoveryPlan(request, n.plan)}</div>`;
+    return html`<div class="action reply" data-key="${n.key}"><span class="flag">You asked</span> ${commandButton(request, { cmd: "dismiss", key: n.key }, "Dismiss")}<span class="said clamp1" data-expand title="${n.plan.text}">“${n.plan.text}”</span>${recoveryPlan(request, n.plan)}</div>`;
   }
   return html`<div class="action" data-key="${n.key}"><span class="flag">${n.title}</span>${jobLinks(request, n.log, env)}${copyFlag(n.copy)}${controls(request, n.controls)}${
     n.why ? why(n.why.text, n.why.tests, n.why.item === undefined ? undefined : itemFileLink(request, n.why.item)) : null
@@ -94,12 +93,12 @@ export function flagHtml(request: string, n: Flag, env: ViewEnv): Html {
 }
 
 export function refusedHtml(request: string, x: Refused): Html {
-  return html`<div class="action" data-key="${x.key}"><span class="flag">${x.title}</span>${copyFlag(x.copy)}${commandButton(request, { cmd: "dismiss", key: x.key }, "Dismiss", requestUrl(request))}${why(x.detail)}</div>`;
+  return html`<div class="action" data-key="${x.key}"><span class="flag">${x.title}</span>${copyFlag(x.copy)}${commandButton(request, { cmd: "dismiss", key: x.key }, "Dismiss")}${why(x.detail)}</div>`;
 }
 
 // The request's own ⚑s, under its name.
 export function actionsHtml(request: string, a: RequestActions, env: ViewEnv): Html {
-  const poll = commandButton(request, { cmd: "poll-phab" }, "Check Phabricator now", requestUrl(request), false, "Otherwise checked every 10 minutes while you're on the page, every few hours while you're away");
+  const poll = commandButton(request, { cmd: "poll-phab" }, "Check Phabricator now", false, "Otherwise checked every 10 minutes while you're on the page, every few hours while you're away");
   const phab = a.phab
     ? a.phab.unreachable
       ? html`<div class="action quiet"><span class="flag">Phabricator unreachable (no network?) ${since(a.phab.at, env.now)} ago: trying again soon</span>${poll}${why(a.phab.error)}</div>`
@@ -111,7 +110,7 @@ export function actionsHtml(request: string, a: RequestActions, env: ViewEnv): H
 // When Phabricator was last read, and the button to read it now: rarely needed, in a ⋯ menu.
 export function phabMenu(request: string, m: PhabCheck, env: ViewEnv): Html {
   return html`<details class="menu"><summary class="btn small" title="${m.checking ? "Checking Phabricator…" : "More"}">⋯</summary><div class="menu-items">${
-    m.checking ? html`<span class="sub working">checking Phabricator…</span>` : commandButton(request, { cmd: "poll-phab" }, "Check Phabricator now", requestUrl(request), false, "Otherwise checked every 10 minutes while you're on the page, every few hours while you're away")
+    m.checking ? html`<span class="sub working">checking Phabricator…</span>` : commandButton(request, { cmd: "poll-phab" }, "Check Phabricator now", false, "Otherwise checked every 10 minutes while you're on the page, every few hours while you're away")
   }${m.last ? html`<span class="sub">last checked ${since(m.last, env.now)} ago</span>` : null}</div></details>`;
 }
 
@@ -130,10 +129,9 @@ export function plannedLabel(l: PlannedLabel): Html {
 }
 
 export function recoveryPlan(request: string, plan: Plan): Html {
-  const back = requestUrl(request);
   return html`${plan.answer ? html`<div class="answer">${md(plan.answer)}</div>` : null}${
     plan.steps.length
-      ? html`<form class="inline cmd" id="plan-${plan.job}" method="post" action="/api/commands"><input type="hidden" name="back" value="${back}"><ul class="plan">${plan.steps.map(
+      ? html`<form class="inline cmd" id="plan-${plan.job}" method="post" action="/api/commands"><ul class="plan">${plan.steps.map(
           (c, i) =>
             // The shell escape hatch is opt-in; everything else is checked. An agent's instructions are folded.
             html`<li><label><input type="checkbox" name="command" value="${JSON.stringify({ ...c.command, request })}"${c.command.cmd === "shell" ? null : html` checked`}> ${plannedLabel(c.short)}</label> <span class="reason">${c.command.reason}</span>${
@@ -143,7 +141,7 @@ export function recoveryPlan(request: string, plan: Plan): Html {
       : null
   }${plan.questions.length ? html`<ul class="plan-notes">${plan.questions.map((t) => html`<li>❓ ${t}</li>`)}</ul>` : null}${
     plan.cannotDo.length ? html`<details class="fold" data-fold="cannot-${plan.job}"><summary>${plural(plan.cannotDo.length, "thing")} it can't do</summary><ul class="plan-notes">${plan.cannotDo.map((t) => html`<li>${t}</li>`)}</ul></details>` : null
-  }<div class="plan-actions">${plan.steps.length ? html`<button class="btn small primary" form="plan-${plan.job}">${plan.steps.length === 1 ? "Do it" : "Do these"}</button>` : null}<form class="inline cmd joined plan-reply" method="post" action="/api/commands">${commandFields([{ cmd: "reply-recovery", request, job: plan.job }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="${plan.questions.length ? "Answer it, or say what to change…" : "Say what to change…"}"></textarea><button class="btn small">Reply</button></form></div>`;
+  }<div class="plan-actions">${plan.steps.length ? html`<button class="btn small primary" form="plan-${plan.job}">${plan.steps.length === 1 ? "Do it" : "Do these"}</button>` : null}<form class="inline cmd joined plan-reply" method="post" action="/api/commands">${commandFields([{ cmd: "reply-recovery", request, job: plan.job }])}<textarea class="oneline" name="text" required rows="1" placeholder="${plan.questions.length ? "Answer it, or say what to change…" : "Say what to change…"}"></textarea><button class="btn small">Reply</button></form></div>`;
 }
 
 // A recovery plan already answered: what you said, then what it planned, couldn't do and asked.

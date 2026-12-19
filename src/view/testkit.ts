@@ -82,6 +82,6 @@ export function renderActivity(request: string, job: JobView, a: Activity | unde
   return activityHtml(request, job.job, buildActivity(job, a), env.now);
 }
 
-export function approvePushControls(r: RequestState, pushes: PushView[], back: string): Html {
-  return approveForm(r.id, approveOf(r, pushes), back);
+export function approvePushControls(r: RequestState, pushes: PushView[]): Html {
+  return approveForm(r.id, approveOf(r, pushes));
 }

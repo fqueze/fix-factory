@@ -287,9 +287,8 @@
         form.method = "post";
         form.action = "/api/commands";
         form.dataset.key = key;
-        form.innerHTML = '<input type="hidden" name="command"><input type="hidden" name="back"><input type="text" name="bugOrText" required placeholder="Bug number" title="Enter sends it; Escape gives the Bug to file link back">';
+        form.innerHTML = '<input type="hidden" name="command"><input type="text" name="bugOrText" required placeholder="Bug number" title="Enter sends it; Escape gives the Bug to file link back">';
         form.elements.command.value = JSON.stringify({ cmd: "set-bug", request: parts[0], patch: parts[1] });
-        form.elements.back.value = location.pathname;
         form.addEventListener("keydown", function (event) {
           if (event.key !== "Escape") return;
           filing.delete(key);

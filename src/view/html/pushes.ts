@@ -3,7 +3,6 @@ import { html, type Html } from "./html.ts";
 import { md } from "./md.ts";
 import { plural } from "./format.ts";
 import { commandFields } from "./forms.ts";
-import { requestUrl } from "./links.ts";
 import { lineCounts, diff } from "./diff.ts";
 import { BUILDS, OSES, parseConfig } from "./failure.ts";
 import { statusText } from "./progress.ts";
@@ -29,7 +28,7 @@ function pushJobs(p: PushBody, env: BodyEnv): Html {
 
 // The agent that planned it gets what you write, in its session, and plans what replaces it.
 function reviseBox(request: string, p: PushBody): Html {
-  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-push", request, push: p.id }], requestUrl(request))}<textarea name="text" required rows="2" placeholder="What should it run instead? The agent that planned it gets this; what it returns replaces this push and its plan's others still waiting">${p.revise}</textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
+  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-push", request, push: p.id }])}<textarea name="text" required rows="2" placeholder="What should it run instead? The agent that planned it gets this; what it returns replaces this push and its plan's others still waiting">${p.revise}</textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
 }
 
 export function segs(list: Seg[], request: string, now: number): Html {
@@ -49,7 +48,7 @@ function seg(s: Seg, request: string, now: number): Html {
       return s.href ? html`<a href="${s.href}">${text}</a>` : text;
     }
     case "follow-up":
-      return html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "follow-up", request, push: s.push, patch: s.patch }], requestUrl(request))}<button class="btn small" title="It doesn't go to its author and doesn't keep its patch from landing">Leave as a follow-up</button></form>`;
+      return html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "follow-up", request, push: s.push, patch: s.patch }])}<button class="btn small" title="It doesn't go to its author and doesn't keep its patch from landing">Leave as a follow-up</button></form>`;
   }
 }
 
@@ -70,7 +69,7 @@ function since(request: string, p: PushBody, s: Since, extras: PushExtras, env: 
       g.fixedBy ? html`fixed by ${segs(g.fixedBy, request, env.now)}: ` : null
     }${g.how}</div>${g.next ? html`<div class="next">→ ${segs(g.next, request, env.now)}</div>` : null}${
       g.tell
-        ? html`<form class="cmd inline-tell" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request, item: g.tell.item }], requestUrl(request))}<textarea class="oneline" name="text" required rows="1">${g.tell.text}</textarea><button class="btn small">Tell its author</button></form>`
+        ? html`<form class="cmd inline-tell" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request, item: g.tell.item }])}<textarea class="oneline" name="text" required rows="1">${g.tell.text}</textarea><button class="btn small">Tell its author</button></form>`
         : null
     }</li>`;
   const regressions = s.regressions

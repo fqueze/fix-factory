@@ -2310,11 +2310,11 @@ describe("approving a push", () => {
     const r = structuredClone(get("r-20261005-newtab"));
     r.pushes.prev = { id: "prev", purpose: "verify", command: [], number: 1 };
     const next = { id: "next", purpose: "again", command: [], since: "prev", regressions: [{ failure: "timeout in test_x.html", status: "not fixed" as const, causedBy: "p-nimbus", how: "nothing" }, { failure: "fixed one", status: "fixed" as const, fixedBy: "p-panel", how: "h" }] };
-    const h = approvePushControls(r, [next], "/").value;
+    const h = approvePushControls(r, [next]).value;
     assert.match(h, /title="nothing fixes yet what push 1 showed:\n• timeout in test_x\.html \(from p-nimbus\)">Push anyway</);
     assert.doesNotMatch(h, /fixed one/);
     next.regressions[0].status = "fixed" as never;
-    assert.match(approvePushControls(r, [next], "/").value, /<button class="btn small primary">Approve</);
+    assert.match(approvePushControls(r, [next]).value, /<button class="btn small primary">Approve</);
   });
 });
 

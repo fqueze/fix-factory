@@ -93,35 +93,20 @@ describe("pages", () => {
 });
 
 describe("POST /api/commands", () => {
-  it("appends a form's command and redirects back", async () => {
+  it("appends a form's commands and answers JSON", async () => {
     sink.commands.length = 0;
-    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "approve-push", request: "r-20261010-xpcshell-cwd", push: "A" }), back: "/requests/r-20261010-xpcshell-cwd" });
+    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "tell-factory" }), text: "Lando was down" });
     const r = await post(form.toString(), "application/x-www-form-urlencoded");
-    assert.equal(r.status, 303);
-    assert.equal(r.headers.get("location"), "/requests/r-20261010-xpcshell-cwd");
-    assert.deepEqual(sink.commands, [{ cmd: "approve-push", request: "r-20261010-xpcshell-cwd", push: "A" }]);
-  });
-
-  it("answers JSON to the client script", async () => {
-    sink.commands.length = 0;
-    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "tell-factory" }), text: "Lando was down", back: "https://evil.example/" });
-    const r = await post(form.toString(), "application/x-www-form-urlencoded", { Accept: "application/json" });
     assert.equal(r.status, 200);
     assert.deepEqual(await r.json(), { ok: true, appended: 1 });
     assert.deepEqual(sink.commands, [{ cmd: "tell-factory", text: "Lando was down" }]);
   });
 
   it("refuses commands posted from another origin, such as an agent's sandboxed file", async () => {
-    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "tell-factory" }), text: "x", back: "/" });
+    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "tell-factory" }), text: "x" });
     for (const origin of ["null", "https://evil.example"]) {
       assert.equal((await post(form.toString(), "application/x-www-form-urlencoded", { Origin: origin })).status, 403);
     }
-  });
-
-  it("only redirects to local paths", async () => {
-    const form = new URLSearchParams({ command: JSON.stringify({ cmd: "tell-factory" }), text: "x", back: "//evil.example/" });
-    const r = await post(form.toString(), "application/x-www-form-urlencoded");
-    assert.equal(r.headers.get("location"), "/");
   });
 
   it("accepts JSON, and appends nothing when one command is invalid", async () => {

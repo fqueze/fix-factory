@@ -45,7 +45,6 @@ export function requestBox(s: RequestSummary, body: Html | undefined, env: ViewE
 
 export function requestBody(m: RequestModel, env: RequestEnv): Html {
   const id = m.id;
-  const back = requestUrl(id);
   const x = m.sections;
   const top = topLines(m, env);
   return html`<div class="rbody">
@@ -80,11 +79,11 @@ export function requestBody(m: RequestModel, env: RequestEnv): Html {
             "Try pushes",
             x.pushes.count,
             undefined,
-            html`${x.pushes.check ? html`<span class="checks sec-check"><span class="bad">${x.pushes.check}</span></span>` : null}${x.pushes.approve ? html`<span class="sec-controls">${approveForm(id, x.pushes.approve, back)}</span>` : null}`,
+            html`${x.pushes.check ? html`<span class="checks sec-check"><span class="bad">${x.pushes.check}</span></span>` : null}${x.pushes.approve ? html`<span class="sec-controls">${approveForm(id, x.pushes.approve)}</span>` : null}`,
             x.pushes.pushable ? html`<span class="sec-link">${verifyStackButton()}</span>` : null,
           ),
           () =>
-            html`${x.pushes!.pushable ? verifyStackBox(id, back) : null}${x.pushes!.asked ? html`<div class="asked-push">You asked for a try push of the stack: “${x.pushes!.asked.text}” <span class="sub">· ${x.pushes!.asked.state}</span></div>` : null}${pushRows(id, m.pushList, { rows: m.pushRows, bodies: m.pushes }, env, (p) => env.extras?.push?.(p) ?? { diffs: {} })}${
+            html`${x.pushes!.pushable ? verifyStackBox(id) : null}${x.pushes!.asked ? html`<div class="asked-push">You asked for a try push of the stack: “${x.pushes!.asked.text}” <span class="sub">· ${x.pushes!.asked.state}</span></div>` : null}${pushRows(id, m.pushList, { rows: m.pushRows, bodies: m.pushes }, env, (p) => env.extras?.push?.(p) ?? { diffs: {} })}${
               x.pushes!.next ? html`<div class="sub">${x.pushes!.next}</div>` : null
             }`,
         )
@@ -92,7 +91,7 @@ export function requestBody(m: RequestModel, env: RequestEnv): Html {
     ${notesFold(x.notes)}
     ${x.answers.map((n) => flagHtml(id, n, env))}
     ${x.recovering.length ? html`<div class="jobs">${x.recovering.map((j) => jobLine(id, j, env))}</div>` : null}
-    <form class="ask cmd reqask" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory", request: id }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="Tell the factory about this request…"></textarea><button class="btn">Send</button></form>
+    <form class="ask cmd reqask" method="post" action="/api/commands">${commandFields([{ cmd: "tell-factory", request: id }])}<textarea class="oneline" name="text" required rows="1" placeholder="Tell the factory about this request…"></textarea><button class="btn">Send</button></form>
   </div>`;
 }
 
@@ -164,8 +163,8 @@ function verifyStackButton(): Html {
   return html`<button type="button" class="btn small" data-ask-push title="Plans a try push of the stack as it stands, for your approval">Push to try…</button>`;
 }
 
-function verifyStackBox(request: string, back: string): Html {
-  return html`<form class="cmd joined ask-push" method="post" action="/api/commands" hidden>${commandFields([{ cmd: "verify-stack", reason: "", request }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="What should this try push verify? The agent that plans try pushes gets this"></textarea><button class="btn small">Send</button></form>`;
+function verifyStackBox(request: string): Html {
+  return html`<form class="cmd joined ask-push" method="post" action="/api/commands" hidden>${commandFields([{ cmd: "verify-stack", reason: "", request }])}<textarea class="oneline" name="text" required rows="1" placeholder="What should this try push verify? The agent that plans try pushes gets this"></textarea><button class="btn small">Send</button></form>`;
 }
 
 function testPlans(m: RequestModel, stack: string, env: RequestEnv): Html | null {
@@ -196,7 +195,7 @@ function topLines(m: RequestModel, env: RequestEnv): Html[] {
           ? o.state.names !== undefined
             ? `its draft is written once ${o.state.names} ${o.state.many ? "are" : "is"} done`
             : "its draft is written once the stack is assembled"
-          : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "draft-meta-bug", request: m.id }], requestUrl(m.id))}<button class="btn small">Draft it</button></form>`;
+          : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "draft-meta-bug", request: m.id }])}<button class="btn small">Draft it</button></form>`;
     out.push(html`<div class="metabug sub">${o.lead}: ${state}</div>`);
   }
   return out;
@@ -207,7 +206,6 @@ function joinHtml(list: Html[], sep: string): Html {
 }
 
 function metaBugLine(request: string, m: MetaBug): Html {
-  const back = requestUrl(request);
   if (m.t === "filed") return html`<h3 class="stackhead"><span><a class="bug" href="${bugUrl(m.bug)}" target="_blank" rel="noopener">Bug ${m.bug}</a> ${m.summary ?? "meta bug"}</span></h3>`;
   const d = m.draft;
   const link = !d
@@ -216,12 +214,12 @@ function metaBugLine(request: string, m: MetaBug): Html {
       ? html`· <span class="sub">to file once the stack's ${plural(m.unfiled, "other bug")} ${m.unfiled === 1 ? "is" : "are"} filed</span>`
       : html`· <a class="bug tofile" data-patch="meta" href="${d.href}" data-bug-draft="${d.data}" target="_blank" rel="noopener">Bug to file</a>`;
   const head = html`Meta bug${m.required ? null : html` <span class="sub">(optional)</span>`} ${link} ${d ? html`· “${d.summary}”` : null}`;
-  if (!d) return html`<div class="metabug"><div class="metabug-head">${head}</div>${bugBox(request, "meta", back, "joined")}</div>`;
+  if (!d) return html`<div class="metabug"><div class="metabug-head">${head}</div>${bugBox(request, "meta", "joined")}</div>`;
   // Its description, its markdown to copy and its box, a click on its line away. Their ids have the request's: a page
   // shows several requests' meta bugs.
   const id = `${request}-meta`;
   const copy = html`<textarea hidden id="desc-text-${id}">${d.description}</textarea><button type="button" class="btn small icon" data-copy="desc-text-${id}" title="Copy the description" aria-label="Copy the description">⧉</button>`;
-  return html`<details class="metabug" data-fold="desc-${id}"><summary class="metabug-head">${head}${d.leftOut ? html` <span class="sub">· description not in the form: too long for its URL, paste it there</span>` : null}</summary><div class="desc">${md(d.description)}</div>${revisionsHtml(m.revisions)}${bugBox(request, "meta", back, "joined", copy)}</details>`;
+  return html`<details class="metabug" data-fold="desc-${id}"><summary class="metabug-head">${head}${d.leftOut ? html` <span class="sub">· description not in the form: too long for its URL, paste it there</span>` : null}</summary><div class="desc">${md(d.description)}</div>${revisionsHtml(m.revisions)}${bugBox(request, "meta", "joined", copy)}</details>`;
 }
 
 // Its header only when the request has several: one stack's title and buttons are the request's.
@@ -234,7 +232,7 @@ function stackSection(m: RequestModel, s: StackSection, env: RequestEnv): Html {
     <div class="rows">${rows(m, s.rows, env)}${s.land.map((n) => flagHtml(id, n, env))}${
       s.dropped.length ? html`<details class="fold" data-fold="dropped-${s.id}"><summary>${plural(s.dropped.length, "commit")} dropped by ${s.dropped.length === 1 ? "its author" : "their authors"}</summary><div class="rows">${rows(m, s.dropped, env)}</div></details>` : null
     }</div>
-    ${h ? html`<div class="stack-submit">${h.submit.submitted ? verifyStackButton() : null}${submitControlsHtml(h.submit.controls)}${testPlans(m, s.id, env)}</div>${h.submit.submitted ? verifyStackBox(id, requestUrl(id)) : null}` : null}`;
+    ${h ? html`<div class="stack-submit">${h.submit.submitted ? verifyStackButton() : null}${submitControlsHtml(h.submit.controls)}${testPlans(m, s.id, env)}</div>${h.submit.submitted ? verifyStackBox(id) : null}` : null}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -271,7 +269,7 @@ function trustLine(request: string, t: Trust | undefined): Html | null {
   const fileLink = (which: string, file: string | undefined, label: string) =>
     file ? html`<a href="/requests/${encodeURIComponent(request)}/items/${encodeURIComponent(t.item)}/files/${which}" target="_blank" rel="noopener" title="${file}">${label}</a>` : html`${label}`;
   const ask = t.askEvidence
-    ? html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request, item: t.item }], requestUrl(request))}<input type="hidden" name="text" value="${ASK_EVIDENCE}"><button class="btn small" title="Resumes its author with: ${ASK_EVIDENCE}">Ask its author</button></form>`
+    ? html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request, item: t.item }])}<input type="hidden" name="text" value="${ASK_EVIDENCE}"><button class="btn small" title="Resumes its author with: ${ASK_EVIDENCE}">Ask its author</button></form>`
     : null;
   const e = t.evidence;
   const evidence = !e ? html`<span class="weak">Evidence not reported</span>` : html`${fileLink("evidence", e.file, "Evidence")}: ${e.sources.every((x) => x === "code reading") ? html`<span class="weak">code reading only</span>` : e.sources.join(", ")}`;
@@ -305,8 +303,8 @@ function itemRow(m: RequestModel, x: ItemRow, env: RequestEnv): Html {
     title: x.title,
     // Redo is on the top line: the group's patches are in its folded body, and it's what you'd want of it.
     end: x.redo
-      ? html`${commandButton(id, { cmd: "redo-annotations" }, "Redo with today's skip-ifs", requestUrl(id), false, "Lists and classifies the folder's skip-ifs again, writes the patches and plans the un-skip push")} ${costLabel(id, x.item, x.cost, env)}`
-      : html`${x.close || menu ? html`<span class="onhover">${x.close ? handBackButton(id, x.item, requestUrl(id)) : null}${menu}</span>` : null}${debug}${costLabel(id, x.item, x.cost, env)}`,
+      ? html`${commandButton(id, { cmd: "redo-annotations" }, "Redo with today's skip-ifs", false, "Lists and classifies the folder's skip-ifs again, writes the patches and plans the un-skip push")} ${costLabel(id, x.item, x.cost, env)}`
+      : html`${x.close || menu ? html`<span class="onhover">${x.close ? handBackButton(id, x.item) : null}${menu}</span>` : null}${debug}${costLabel(id, x.item, x.cost, env)}`,
     state: html``,
     trust: trustLine(id, x.trust),
     ...(x.ask ? { ask: askBlockHtml(id, x.ask, env) } : {}),
@@ -376,7 +374,7 @@ function bugDraftBox(request: string, patch: string, d: BugDraftBox): Html {
     ${html`<details data-fold="desc-${id}"><summary>Description <textarea hidden id="desc-text-${id}">${d.description}</textarea><button type="button" class="btn small" data-copy="desc-text-${id}">Copy</button>${
       d.leftOut ? html` <span class="sub">not in the form: too long for its URL, paste it there</span>` : null
     }</summary><div class="desc">${md(d.description)}</div></details>`}
-    ${revisionsHtml(d.revisions)}${bugBox(request, patch, requestUrl(request), "row")}
+    ${revisionsHtml(d.revisions)}${bugBox(request, patch, "row")}
   </div>`;
 }
 
@@ -493,7 +491,6 @@ function findingsSection(m: RequestModel, f: NonNullable<Sections["findings"]>, 
 }
 
 function findingRow(request: string, f: FindingRow): Html {
-  const back = requestUrl(request);
   const where = f.filed !== undefined ? html` · on <a href="${bugUrl(f.filed)}" target="_blank" rel="noopener">Bug ${f.filed}</a>` : f.sentTo ? html` · sent to <a href="${requestUrl(f.sentTo)}">${f.sentTo}</a>` : null;
   return row({
     request: request,
@@ -511,11 +508,11 @@ function findingRow(request: string, f: FindingRow): Html {
     name: html`${f.title}`,
     title: f.title,
     end: f.open
-      ? html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "fix-finding", key: f.key, request }], back)}<button class="btn small" title="A work item of this request: its author starts from what was found">Fix it</button></form>${
+      ? html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "fix-finding", key: f.key, request }])}<button class="btn small" title="A work item of this request: its author starts from what was found">Fix it</button></form>${
           f.file
             ? html`<a class="btn small" href="${f.file.href}" data-bug-draft="${f.file.watched}" target="_blank" rel="noopener" title="Opens Bugzilla's form prefilled (${f.file.product} :: ${f.file.component}); the bug you file is found when you come back, and the issue is on it">File a bug ↗</a>`
             : null
-        }<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "drop-finding", key: f.key, request }], back)}<button class="btn small icon" title="Drop it: nobody works on it" aria-label="Drop">🗑</button></form>`
+        }<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "drop-finding", key: f.key, request }])}<button class="btn small icon" title="Drop it: nobody works on it" aria-label="Drop">🗑</button></form>`
       : null,
     state: html`from <a href="#item-${f.item}">${f.itemName}</a>${where}`,
     body: html`<div class="testplan">${md(f.text, f.tests, f.known ? itemFileLink(request, f.item) : undefined)}</div>`,

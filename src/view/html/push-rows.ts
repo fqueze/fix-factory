@@ -3,7 +3,6 @@
 import { html, type Html } from "./html.ts";
 import { plural } from "./format.ts";
 import { commandFields } from "./forms.ts";
-import { requestUrl } from "./links.ts";
 import { since } from "./progress.ts";
 import { row } from "./row.ts";
 import { pushBody, needsPushExtras } from "./pushes.ts";
@@ -16,16 +15,15 @@ export interface Pushes {
 }
 
 // One button for these pushes; their commands and tasks are on their rows.
-export function approveForm(request: string, a: Approve, back: string): Html {
+export function approveForm(request: string, a: Approve): Html {
   return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields(
     a.pushes.map((push) => ({ cmd: "approve-push", request, push })),
-    back,
   )}<button class="btn small primary"${a.unfixed ? html` title="${a.unfixed}"` : null}>${a.label}</button></form>`;
 }
 
 // Removes it, and nothing else happens.
 function discardButton(request: string, push: string): Html {
-  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "decline-push", request, push, text: "discarded" }], requestUrl(request))}<button class="btn small icon" title="Discard this push: it won't be made, and nothing else happens" aria-label="Discard">🗑</button></form>`;
+  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "decline-push", request, push, text: "discarded" }])}<button class="btn small icon" title="Discard this push: it won't be made, and nothing else happens" aria-label="Discard">🗑</button></form>`;
 }
 
 function state(s: PushState, now: number): Html {
@@ -60,7 +58,7 @@ export function pushRow(request: string, m: PushRow, body: PushBody, env: BodyEn
     title: m.purpose,
     end: html`${m.tasks === undefined ? null : html`<span>${plural(m.tasks, "task")}</span><a class="btn small" href="/requests/${encodeURIComponent(request)}/pushes/${encodeURIComponent(m.id)}/view" target="_blank" rel="noopener" title="The commits it carries, in stack-viewer">View stack ↗</a>`}${
       m.rev ? html`<a class="mono" href="${m.url!}" target="_blank" rel="noopener">${m.rev.slice(0, 12)}</a>` : null
-    }${m.approve ? html`${approveForm(request, m.approve, requestUrl(request))}${discardButton(request, m.id)}` : null}${
+    }${m.approve ? html`${approveForm(request, m.approve)}${discardButton(request, m.id)}` : null}${
       m.revisable ? html`<button type="button" class="btn small" data-revise title="Tell the agent that planned it what to change">Revise…</button>` : null
     }`,
     state: state(m.state, env.now),

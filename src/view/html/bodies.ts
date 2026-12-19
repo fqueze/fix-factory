@@ -5,7 +5,7 @@ import { md, remarkup } from "./md.ts";
 import { capitalized, frontmatter, type Frontmatter } from "./remarkup.ts";
 import { formatCost, formatDate, formatDuration, shownCost } from "./format.ts";
 import { commandFields } from "./forms.ts";
-import { itemFileLink, jobUrl, patchViewLink, phabUrl, profileUrl, requestUrl } from "./links.ts";
+import { itemFileLink, jobUrl, patchViewLink, phabUrl, profileUrl } from "./links.ts";
 import { commentFixBox, continueBox, copyButton, stopButton, tellAgentBox } from "./controls.ts";
 import { since } from "./progress.ts";
 import { diff } from "./diff.ts";
@@ -41,10 +41,9 @@ export function needsExtras(p: PatchBody): boolean {
 }
 
 export function itemBody(request: string, i: ItemBody, env: BodyEnv): Html {
-  const back = requestUrl(request);
-  return html`${failure(i.failure)}${i.cause ? html`<h4 class="part">The fix</h4>${cause(i)}` : null}${debugCommits(request, i)}${i.talk ? html`<div class="jobctl">${continueBox(request, i.id, back)}</div>` : null}${i.dropped.map(
+  return html`${failure(i.failure)}${i.cause ? html`<h4 class="part">The fix</h4>${cause(i)}` : null}${debugCommits(request, i)}${i.talk ? html`<div class="jobctl">${continueBox(request, i.id)}</div>` : null}${i.dropped.map(
     (p) => html`<div>Dropped patch: “${p.title}” ${patchViewLink(request, p.patch)}</div>`,
-  )}${i.reopen ? html`<div class="jobctl">${continueBox(request, i.id, back, false, "Reopen it: tell its author what to do…")}</div>` : null}${itemJobs(request, i, env)}`;
+  )}${i.reopen ? html`<div class="jobctl">${continueBox(request, i.id, false, "Reopen it: tell its author what to do…")}</div>` : null}${itemJobs(request, i, env)}`;
 }
 
 // A patch's own parts, then its item's, set off by a line, as on a fix of several patches.
@@ -66,7 +65,7 @@ export function fixBody(request: string, i: ItemBody, env: BodyEnv): Html {
 }
 
 function talkBox(request: string, i: ItemBody, p: PatchBody): Html | null {
-  return i.talk ? html`<div class="jobctl">${commentFixBox(request, p.id, requestUrl(request))}</div>` : null;
+  return i.talk ? html`<div class="jobctl">${commentFixBox(request, p.id)}</div>` : null;
 }
 
 function cause(i: ItemBody): Html | null {
@@ -135,8 +134,7 @@ export function jobLine(request: string, j: JobLine, env: BodyEnv): Html {
         ? html` · <a class="cost" href="${agentProfile}" target="_blank" rel="noopener" title="Its profile">${formatCost(j.cost)}</a>`
         : html` · ${formatCost(j.cost)}`;
   const shownTime = agent && j.cost === undefined ? html`<a href="${agentProfile}" target="_blank" rel="noopener" title="Its profile, so far">${time}</a>` : time;
-  const back = requestUrl(request);
-  const line = html`<span class="res ${cls}">${label}</span> <span class="sub">${j.model ? `${j.model} · ` : ""}${shownTime}${cost}</span>${j.stop ? html` ${stopButton(request, j.job, back)}` : null}${machProfileLinks(request, j, env)}${
+  const line = html`<span class="res ${cls}">${label}</span> <span class="sub">${j.model ? `${j.model} · ` : ""}${shownTime}${cost}</span>${j.stop ? html` ${stopButton(request, j.job)}` : null}${machProfileLinks(request, j, env)}${
     j.outcome ? html`<span class="outcome clamp1" title="${j.outcome}">${j.outcome}</span>` : !agent && j.error ? html`<span class="outcome clamp1" title="${j.error}">${j.error}</span>` : null
   }`;
   const title = j.error ? html` title="${j.error}"` : null;
@@ -145,7 +143,7 @@ export function jobLine(request: string, j: JobLine, env: BodyEnv): Html {
     ? html`<ul class="sent">${j.sent.map((m) => html`<li><span class="sub">you, <span data-since="${m.t}"></span> ago:</span> ${m.text} <span class="sub">· ${m.status}</span></li>`)}</ul>`
     : null;
   // The box to answer is outside the reloaded part, so what you type stays.
-  const talk = !j.talk ? (sent ? html`<div class="talk">${sent}</div>` : null) : html`<div class="talk">${sent}${"item" in j.talk ? continueBox(request, j.talk.item, back, j.talk.running) : tellAgentBox(request, j.job, back)}</div>`;
+  const talk = !j.talk ? (sent ? html`<div class="talk">${sent}</div>` : null) : html`<div class="talk">${sent}${"item" in j.talk ? continueBox(request, j.talk.item, j.talk.running) : tellAgentBox(request, j.job)}</div>`;
   return html`<details class="job" data-fold="job-${j.job}" data-watch="${jobUrl(request, j.job, "activity")}"${running ? html` data-live` : null}><summary${title}>${line}</summary><div class="activity">${env.activity?.(j.job) ?? "Loading…"}</div>${talk}</details>`;
 }
 
@@ -163,7 +161,6 @@ function patchOwn(request: string, p: PatchBody, extras: PatchExtras): Html {
 function testPlanSection(request: string, p: PatchBody): Html | null {
   const tp = p.testPlan;
   if (!tp) return null;
-  const back = requestUrl(request);
   const { text, sent } = tp;
   const id = `test-plan-${p.id}`;
   const status = sent ? html`<span class="sub">on D${sent.revision} since ${formatDate(sent.t)}${sent.text !== text ? ", not this version" : ""}</span>` : null;
@@ -173,8 +170,8 @@ function testPlanSection(request: string, p: PatchBody): Html | null {
       ? null
       : tp.setting
         ? html`<span class="sub working">setting it on D${tp.revision}</span>`
-        : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-test-plan", request, patch: p.id, text }], back)}<button class="btn small primary">${sent ? `Update D${tp.revision}'s test plan` : `Set as D${tp.revision}'s test plan`}</button></form>`;
-  const revise = tp.revisable ? reviseTestPlanBox(request, p.id, back, id) : null;
+        : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-test-plan", request, patch: p.id, text }])}<button class="btn small primary">${sent ? `Update D${tp.revision}'s test plan` : `Set as D${tp.revision}'s test plan`}</button></form>`;
+  const revise = tp.revisable ? reviseTestPlanBox(request, p.id, id) : null;
   return html`<div class="parthead"><h4 class="part">Test plan</h4>${status}<textarea hidden id="${id}">${text}</textarea>${revise ? null : html`<button type="button" class="btn small" data-copy="${id}">Copy</button>`}${set}</div><div class="testplan">${testPlanBody(text, sent, tp.tests)}${revise}</div>`;
 }
 
@@ -202,7 +199,7 @@ function leftFindings(request: string, p: PatchBody, findings: PatchExtras["find
   const line = (f: (typeof findings)[number]) => `${f.severity}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : ""}: ${f.text}`;
   const message = `A critical reviewer left these on your patch; address them by amending your commit, or say in one line why not:\n${findings.map((f) => `- ${line(f)}`).join("\n")}`;
   const send = p.findings.send
-    ? html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "comment-fix", request, patch: p.id, text: message }], requestUrl(request))}<button class="btn small" title="Resumes its author's session with these findings; its patch then goes through lint and critical review again">Send to its author</button></form>`
+    ? html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "comment-fix", request, patch: p.id, text: message }])}<button class="btn small" title="Resumes its author's session with these findings; its patch then goes through lint and critical review again">Send to its author</button></form>`
     : null;
   return html`<h4 class="part">Critical review (Opus): not sent to its author${send}</h4><ul class="findings">${findings.map(
     (f) => html`<li><span class="sub">${f.severity}${f.file ? html` · <span class="mono">${f.file}${f.line ? `:${f.line}` : ""}</span>` : null}</span> ${f.text}</li>`,

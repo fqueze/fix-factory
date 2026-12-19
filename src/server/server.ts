@@ -932,7 +932,6 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     const body = await readBody(req);
     const type = (req.headers["content-type"] ?? "").split(";")[0].trim();
     let inputs: unknown[];
-    let back = "/";
     if (type === "application/json") {
       let parsed: unknown;
       try {
@@ -944,11 +943,6 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     } else if (type === "application/x-www-form-urlencoded") {
       const form = new URLSearchParams(body);
       inputs = commandsFromForm(form);
-      const b = form.get("back");
-      // Only local paths, so the redirect can't send you elsewhere.
-      if (b && b.startsWith("/") && !b.startsWith("//")) {
-        back = b;
-      }
     } else {
       throw new HttpError(415, "send application/json or a form");
     }
@@ -974,12 +968,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       const t = new Date(now()).toISOString();
       commands.forEach((c, i) => opts.sink.append(key === undefined ? c : { ...c, t, id: pageCommandId(t, key, i + 1) }));
     }
-    if (wantsJson(req)) {
-      send(res, 200, "application/json", JSON.stringify({ ok: true, appended: commands.length }));
-    } else {
-      res.writeHead(303, { Location: back });
-      res.end();
-    }
+    send(res, 200, "application/json", JSON.stringify({ ok: true, appended: commands.length }));
   }
 
   function appendCommand(input: unknown): void {
