@@ -4,8 +4,8 @@
 //   node src/tools/ui-capture.ts serve --code <checkout> --config <factory.config.json> [--port N]
 //       runs <checkout>'s server (foreground) with the clock and free disk space of <stateDir>/frozen.json,
 //       HOME=<stateDir>-home, TZ=UTC.
-//   node src/tools/ui-capture.ts capture --url http://localhost:4390 --out <dir> [--state <stateDir>] [--only <regex>] [--warm]
-//       drives headless Firefox (WebDriver BiDi) through the scenarios; writes <scenario>.txt (the DOM, one node a
+//   node src/tools/ui-capture.ts capture --url http://localhost:4390 --out <dir> [--state <stateDir>] [--only <regex>] [--warm] [--workers N]
+//       drives headless Firefoxes (WebDriver BiDi; 32 by default, each its own profile) through the scenarios; writes <scenario>.txt (the DOM, one node a
 //       line) and <scenario>.png per scenario, and index.json. --warm (for a server just started) runs them all once
 //       first without saving: the old server's first render of a patch lacks its diff stat.
 //   node src/tools/ui-capture.ts compare <dirA> <dirB> [--lines N]
@@ -34,6 +34,9 @@ const DEFAULT_STATE = "/build/fix-factory/artifacts/ui-state";
 const VIEWPORT = { width: 1400, height: 1000 };
 // Per scenario: the folds opened, in batches, in document order, a few hundred at most (as many as the baseline's).
 const MAX_CLICKS = 300;
+// How long the page stays unchanged, nothing in flight, to be taken as settled.
+const QUIET_MS = 150;
+const WORKERS = 32;
 
 // Requests chosen for their variety (kind, step, size, split), by id; those missing from the state are skipped.
 const REQUESTS: Record<string, string> = {
@@ -178,7 +181,7 @@ export class Bidi {
   }
 }
 
-export async function startFirefox(): Promise<{
+export async function startFirefox(port = BIDI_PORT): Promise<{
   proc: ChildProcess;
   profile: string;
   url: string;
@@ -210,7 +213,7 @@ export async function startFirefox(): Promise<{
       "--profile",
       profile,
       "--remote-debugging-port",
-      String(BIDI_PORT),
+      String(port),
       "about:blank",
     ],
     {
@@ -245,34 +248,40 @@ export async function startFirefox(): Promise<{
 // ---------------------------------------------------------------------------------------------------------------
 // In the page
 
-// Before the page's scripts: its clock frozen, its fetches and DOM changes counted (to know when it's quiet).
+// Before the page's scripts: its clock frozen, its fetches and DOM changes watched, to say when it's quiet: no fetch in
+// flight, the DOM unchanged for a window since the last of either (WAIT_QUIET), the document loaded.
 const PRELOAD = `(T) => {
   const D = Date;
   window.Date = class extends D { constructor(...a) { if (a.length === 0) super(T); else super(...a); } static now() { return T; } };
-  const q = (window.__uiq = { pending: 0, last: performance.now() });
+  const q = (window.__uiq = { pending: 0, waiters: [], window: 0, timer: 0 });
+  q.settle = () => {
+    if (q.pending) return;
+    if (document.readyState !== "complete") return window.addEventListener("load", q.poke, { once: true });
+    q.waiters.splice(0).forEach((ok) => ok("quiet"));
+  };
+  q.poke = () => {
+    clearTimeout(q.timer);
+    if (!q.pending && q.waiters.length) q.timer = setTimeout(q.settle, q.window);
+  };
   const f = window.fetch;
   window.fetch = function (...a) {
     q.pending++;
-    q.last = performance.now();
+    q.poke();
     const p = f.apply(this, a);
-    const done = () => { q.pending--; q.last = performance.now(); };
+    const done = () => { q.pending--; q.poke(); };
     p.then(done, done);
     return p;
   };
-  new MutationObserver(() => { q.last = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  new MutationObserver(q.poke).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 }`;
 
-// Resolves once no fetch is pending and the DOM hasn't changed for a while.
+// Resolves once the page is quiet for ms (PRELOAD), or after 3 min.
 const WAIT_QUIET = `(ms) => new Promise((ok) => {
-  const start = performance.now();
-  const tick = () => {
-    const q = window.__uiq;
-    const now = performance.now();
-    if (now - start > 180000) return ok("timeout");
-    if (q && q.pending === 0 && document.readyState === "complete" && now - q.last > ms) return ok("quiet");
-    setTimeout(tick, 50);
-  };
-  tick();
+  const q = window.__uiq;
+  const give = setTimeout(() => ok("timeout"), 180000);
+  q.window = ms;
+  q.waiters.push((r) => { clearTimeout(give); ok(r); });
+  q.poke();
 })`;
 
 // The DOM, one node a line: elements with their attributes sorted (classes too), the state scripts set (a field's
@@ -395,7 +404,7 @@ class Page {
       throw new Error(`in the page: ${r.exceptionDetails.text}`);
     return deserialize(r.result);
   }
-  quiet(ms = 400): Promise<string> {
+  quiet(ms = QUIET_MS): Promise<string> {
     return this.call(WAIT_QUIET, ms);
   }
   async openAll(root: string | null): Promise<string[]> {
@@ -510,6 +519,7 @@ async function capture(args: string[]): Promise<void> {
       state: { type: "string" },
       only: { type: "string" },
       warm: { type: "boolean" },
+      workers: { type: "string" },
     },
   });
   if (!values.url || !values.out)
@@ -533,6 +543,7 @@ async function capture(args: string[]): Promise<void> {
     if (names.has(s.name) || (only && !only.test(s.name))) return;
     names.add(s.name);
     queue.push(s);
+    added();
   };
   add({
     name: "overview",
@@ -565,140 +576,125 @@ async function capture(args: string[]): Promise<void> {
     else console.error(`skipped ${short}: no request ${id}`);
   }
 
-  const ff = await startFirefox();
-  const bidi = await Bidi.open(ff.url);
-  const index: Record<string, { path: string; notes: string[]; ms: number }> =
-    {};
+  // The browsers, each with a profile of its own, sharing the scenarios: one may add more (the links it found) while
+  // the others run.
+  const browsers = await Promise.all(Array.from({ length: Number(values.workers ?? WORKERS) }, () => browser(base, frozen.now)));
+  const index: Record<string, { path: string; notes: string[]; ms: number }> = {};
+  let at = 0;
+  let busy = 0;
+  const waiting: (() => void)[] = [];
+  const wake = () => waiting.splice(0).forEach((ok) => ok());
+  added = wake;
+  const take = async (): Promise<Scenario | undefined> => {
+    for (;;) {
+      if (at < queue.length) {
+        busy++;
+        return queue[at++];
+      }
+      if (!busy) {
+        wake();
+        return undefined;
+      }
+      await new Promise<void>((ok) => waiting.push(ok));
+    }
+  };
   try {
-    await bidi.send("session.new", { capabilities: {} });
-    // Only GETs to the page's own server go through: no command, no presence, nothing from elsewhere.
-    await bidi.send("session.subscribe", {
-      events: ["network.beforeRequestSent"],
-    });
-    await bidi.send("network.addIntercept", { phases: ["beforeRequestSent"] });
-    const blocked: string[] = [];
-    bidi.on("network.beforeRequestSent", (p) => {
-      if (!p.isBlocked) return;
-      const u = new URL(p.request.url);
-      const ok =
-        u.origin === base.origin &&
-        (p.request.method === "GET" || p.request.method === "HEAD");
-      if (!ok)
-        blocked.push(
-          `${p.request.method} ${u.origin === base.origin ? u.pathname : u.origin}`,
-        );
-      bidi
-        .send(ok ? "network.continueRequest" : "network.failRequest", {
-          request: p.request.request,
-        })
-        .catch(() => {});
-    });
-    await bidi.send("script.addPreloadScript", {
-      functionDeclaration: `() => (${PRELOAD})(${Date.parse(frozen.now)})`,
-    });
-
     // --warm: every scenario once first, nothing written. The old server computes a patch's diff stat (+12 −3) in
     // the background and shows it from the next render on: a cold server's first renders lack some.
-    for (let pass = values.warm ? 0 : 1; pass < 2; pass++)
-      for (let i = 0; i < queue.length; i++) {
-        const s = queue[i];
-        const save = pass === 1;
-        const t0 = Date.now();
-        // Each in a context of its own: no cookie (the folds you opened) nor storage from the one before.
-        const { userContext } = await bidi.send(
-          "browser.createUserContext",
-          {},
-        );
-        const { context } = await bidi.send("browsingContext.create", {
-          type: "tab",
-          userContext,
-        });
-        try {
-          await bidi.send("browsingContext.setViewport", {
-            context,
-            viewport: VIEWPORT,
-          });
-          const page = new Page(bidi, context);
-          blocked.length = 0;
-          await bidi.send("browsingContext.navigate", {
-            context,
-            url: new URL(s.path, base).href,
-            wait: "complete",
-          });
-          const notes: string[] = [];
-          if ((await page.quiet()) !== "quiet")
-            notes.push("not quiet after loading");
-          if (s.act) notes.push(...(await s.act(page)));
-          if ((await page.quiet(800)) !== "quiet")
-            notes.push("not quiet before the dump");
-          if (s.links) s.links(await page.call(LINKS, s.root ?? null));
-          const dom = normalize(await page.call(DUMP));
-          // Which requests were refused says what the page tried, which may differ (presence): not in the dump.
-          notes.push(
-            ...[...new Set(blocked)].sort().map((b) => `refused: ${b}`),
-          );
-          if (!save) {
-            console.error(
-              `warming [${i + 1}/${queue.length}] ${s.name} ${Date.now() - t0} ms`,
-            );
-            continue;
+    for (let pass = values.warm ? 0 : 1; pass < 2; pass++) {
+      at = 0;
+      let n = 0;
+      const save = pass === 1;
+      await Promise.all(
+        browsers.map(async (b) => {
+          for (let s = await take(); s; s = await take()) {
+            try {
+              const r = await b.run(s, base, out, save);
+              if (r) index[s.name] = { path: r.path, notes: r.notes, ms: r.ms };
+              console.error(`${save ? "" : "warming "}[${++n}/${queue.length}] ${s.name}${r ? ` ${r.ms} ms ${r.chars ?? ""} chars` : ""}${r?.notes.length ? ": " + r.notes.join("; ") : ""}`);
+            } finally {
+              busy--;
+              wake();
+            }
           }
-          writeFileSync(join(out, `${s.name}.txt`), `# ${s.path}\n${dom}\n`);
-          try {
-            const shot = await bidi.send("browsingContext.captureScreenshot", {
-              context,
-              origin: "document",
-            });
-            writeFileSync(
-              join(out, `${s.name}.png`),
-              Buffer.from(shot.data, "base64"),
-            );
-          } catch {
-            const shot = await bidi.send("browsingContext.captureScreenshot", {
-              context,
-              origin: "viewport",
-            });
-            writeFileSync(
-              join(out, `${s.name}.png`),
-              Buffer.from(shot.data, "base64"),
-            );
-            notes.push("screenshot: the viewport only");
-          }
-          index[s.name] = { path: s.path, notes, ms: Date.now() - t0 };
-          console.error(
-            `[${i + 1}/${queue.length}] ${s.name} ${Date.now() - t0} ms ${dom.length} chars${notes.length ? ": " + notes.join("; ") : ""}`,
-          );
-        } catch (e) {
-          index[s.name] = {
-            path: s.path,
-            notes: [`failed: ${(e as Error).message}`],
-            ms: Date.now() - t0,
-          };
-          console.error(
-            `[${i + 1}/${queue.length}] ${s.name} failed: ${(e as Error).message}`,
-          );
-        } finally {
-          await bidi.send("browsingContext.close", { context }).catch(() => {});
-          await bidi
-            .send("browser.removeUserContext", { userContext })
-            .catch(() => {});
-        }
-      }
+        }),
+      );
+    }
     // Merged with an earlier capture's (one of --only some scenarios).
     const indexFile = join(out, "index.json");
-    const earlier = existsSync(indexFile)
-      ? (JSON.parse(readFileSync(indexFile, "utf8")) as typeof index)
-      : {};
-    writeFileSync(
-      indexFile,
-      JSON.stringify({ ...earlier, ...index }, null, 1) + "\n",
-    );
-    await bidi.send("browser.close", {}).catch(() => {});
+    const earlier = existsSync(indexFile) ? (JSON.parse(readFileSync(indexFile, "utf8")) as typeof index) : {};
+    const sorted = Object.fromEntries(Object.entries({ ...earlier, ...index }).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+    writeFileSync(indexFile, JSON.stringify(sorted, null, 1) + "\n");
   } finally {
-    bidi.close();
-    ff.proc.kill();
-    rmSync(ff.profile, { recursive: true, force: true });
+    await Promise.all(browsers.map((b) => b.close()));
   }
+}
+
+// What add calls once it added a scenario (wakes the browsers waiting for one).
+let added = () => {};
+
+// A headless Firefox of its own, driven over BiDi: only GETs to the page's own server go through (no command, no
+// presence, nothing from elsewhere), the page's clock frozen at now.
+async function browser(base: URL, now: string) {
+  const ff = await startFirefox(0);
+  const bidi = await Bidi.open(ff.url);
+  await bidi.send("session.new", { capabilities: {} });
+  await bidi.send("session.subscribe", { events: ["network.beforeRequestSent"] });
+  await bidi.send("network.addIntercept", { phases: ["beforeRequestSent"] });
+  const blocked: string[] = [];
+  bidi.on("network.beforeRequestSent", (p) => {
+    if (!p.isBlocked) return;
+    const u = new URL(p.request.url);
+    const ok = u.origin === base.origin && (p.request.method === "GET" || p.request.method === "HEAD");
+    if (!ok) blocked.push(`${p.request.method} ${u.origin === base.origin ? u.pathname : u.origin}`);
+    bidi.send(ok ? "network.continueRequest" : "network.failRequest", { request: p.request.request }).catch(() => {});
+  });
+  await bidi.send("script.addPreloadScript", { functionDeclaration: `() => (${PRELOAD})(${Date.parse(now)})` });
+  return {
+    // A scenario: its dump and screenshot written when save, what it says for the index.
+    async run(s: Scenario, base: URL, out: string, save: boolean): Promise<{ path: string; notes: string[]; ms: number; chars?: number } | undefined> {
+      const t0 = Date.now();
+      // Each in a context of its own: no cookie nor storage from the one before.
+      const { userContext } = await bidi.send("browser.createUserContext", {});
+      const { context } = await bidi.send("browsingContext.create", { type: "tab", userContext });
+      try {
+        await bidi.send("browsingContext.setViewport", { context, viewport: VIEWPORT });
+        const page = new Page(bidi, context);
+        blocked.length = 0;
+        await bidi.send("browsingContext.navigate", { context, url: new URL(s.path, base).href, wait: "complete" });
+        const notes: string[] = [];
+        if ((await page.quiet()) !== "quiet") notes.push("not quiet after loading");
+        if (s.act) notes.push(...(await s.act(page)));
+        if ((await page.quiet()) !== "quiet") notes.push("not quiet before the dump");
+        if (s.links) s.links(await page.call(LINKS, s.root ?? null));
+        const dom = normalize(await page.call(DUMP));
+        // Which requests were refused says what the page tried, which may differ (presence): not in the dump.
+        notes.push(...[...new Set(blocked)].sort().map((b) => `refused: ${b}`));
+        if (!save) return undefined;
+        writeFileSync(join(out, `${s.name}.txt`), `# ${s.path}\n${dom}\n`);
+        try {
+          const shot = await bidi.send("browsingContext.captureScreenshot", { context, origin: "document" });
+          writeFileSync(join(out, `${s.name}.png`), Buffer.from(shot.data, "base64"));
+        } catch {
+          const shot = await bidi.send("browsingContext.captureScreenshot", { context, origin: "viewport" });
+          writeFileSync(join(out, `${s.name}.png`), Buffer.from(shot.data, "base64"));
+          notes.push("screenshot: the viewport only");
+        }
+        return { path: s.path, notes, ms: Date.now() - t0, chars: dom.length };
+      } catch (e) {
+        return { path: s.path, notes: [`failed: ${(e as Error).message}`], ms: Date.now() - t0 };
+      } finally {
+        await bidi.send("browsingContext.close", { context }).catch(() => {});
+        await bidi.send("browser.removeUserContext", { userContext }).catch(() => {});
+      }
+    },
+    async close(): Promise<void> {
+      await bidi.send("browser.close", {}).catch(() => {});
+      bidi.close();
+      ff.proc.kill();
+      rmSync(ff.profile, { recursive: true, force: true });
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

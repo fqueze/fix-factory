@@ -58,7 +58,9 @@ code on port 4392:
 `serve` freezes the server's clock and free disk space at the state's; `capture` freezes the browser's clock, fails
 every request but GETs to the page's server (no command is ever sent), and writes each scenario's DOM (`<name>.txt`)
 and screenshot (`<name>.png`); `--warm` runs every scenario once before saving (the old server showed a patch's diff
-stat only from its second render). The baseline matches a second capture of itself exactly. Scenarios: the overview, each feedback page, and for a dozen requests their page as it
+stat only from its second render). Scenarios run in 32 headless Firefoxes at once (`--workers N`), each with its own
+profile; a page is settled once no fetch is in flight and its DOM stayed unchanged for 150 ms. A full capture with
+`--warm` takes a little over a minute. The baseline matches a second capture of itself exactly. Scenarios: the overview, each feedback page, and for a dozen requests their page as it
 first shows, with every fold opened, with the test plans panel open, with the Push to try… and Revise… boxes open,
 and the pages their links open (stack review, patch and push views, an item's files).
 
