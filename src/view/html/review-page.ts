@@ -77,16 +77,54 @@ function openingPage(m: ReviewStack): string | undefined {
   return m.pages[i];
 }
 
+// The pages md-viewer's stack page fetches ahead (all of them, at once), read and rendered a few at a time, the one you
+// click first: a large stack's take a second, which the page you opened shouldn't wait behind.
+const AHEAD_AT_ONCE = 4;
+const ahead: { page: string; run: () => Promise<unknown> }[] = [];
+let aheadRunning = 0;
+function renderAhead(page: string, work: () => Promise<string>): Promise<string> {
+  return new Promise((ok, fail) => {
+    ahead.push({ page, run: () => work().then(ok, fail) });
+    runAhead();
+  });
+}
+function runAhead(): void {
+  while (aheadRunning < AHEAD_AT_ONCE && ahead.length) {
+    aheadRunning++;
+    void ahead
+      .shift()!
+      .run()
+      .finally(() => {
+        aheadRunning--;
+        // A task of its own each: what the browser has to do comes in between.
+        setTimeout(runAhead, 0);
+      });
+  }
+}
+function wantedFirst(page: string): void {
+  const i = ahead.findIndex((x) => x.page === page);
+  if (i > 0) ahead.unshift(...ahead.splice(i, 1));
+}
+
 // md-viewer's stack page fetches its commits' pages as text, ahead of showing them: rendered here.
-function renderCommitPages(): void {
+function renderCommitPages(pages: string[]): void {
   const fetched = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (url.origin !== location.origin || !COMMIT.test(url.pathname)) return fetched(input, init);
-    return askCommit(`${url.pathname}${url.search}`)
-      .then((body) => commitPageHtml(mdv, body))
-      .then((html) => new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
+    const page = `${url.pathname}${url.search}`;
+    return renderAhead(page, () => askCommit(page).then((body) => commitPageHtml(mdv, body))).then((html) => new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   };
+  // A commit of the list clicked: its page first.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const entry = (e.target as Element | null)?.closest?.(".sv-entry") as HTMLElement | null;
+      const page = entry && pages[Number(entry.dataset.index)];
+      if (page) wantedFirst(new URL(page, location.href).pathname + new URL(page, location.href).search);
+    },
+    true,
+  );
 }
 
 // A commit's data: from the stack page holding its frame when it has it, else read now.
@@ -127,7 +165,7 @@ try {
   } else {
     data
       .then((m) => {
-        renderCommitPages();
+        renderCommitPages((m as ReviewStack).pages);
         const open = openingPage(m as ReviewStack);
         if (open) askCommit(open).catch(() => {});
         return stackPageHtml(mdv, m as ReviewStack);
