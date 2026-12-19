@@ -1,7 +1,8 @@
 // The review pages' and agent files' script (src/server/review.html): reads the page's data, the URL's own path under
-// /api (docs/API.md), renders it with md-viewer's renderers (review.ts) and puts it in place of the shell. A review
-// page is in place before its load event, scripts and all, as md-viewer's stack page expects of a commit's frame: its
-// data is read synchronously, md-viewer's modules being imported before this runs.
+// /api (docs/API.md), renders it with md-viewer's renderers (review.ts) and puts it in place of the shell. A
+// commit's page is in place before its load event, scripts and all, as md-viewer's stack page expects of its frames:
+// its data is read synchronously, md-viewer's modules being imported before this runs. The other pages' data is asked
+// for by the shell while the modules load.
 import { assetText, buildCommitPage, buildStackShell } from "md-viewer/api.js";
 import { renderMarkdown } from "md-viewer/render.js";
 import { buildDiffPage } from "md-viewer/diff-page.js";
@@ -79,15 +80,16 @@ function showSandboxed(html: string): void {
   document.body.replaceChildren(frame);
 }
 
-const api = `/api${location.pathname}${location.search}`;
+// The page's data, asked for by the shell (review.html) as it loaded.
+const data = (window as unknown as { ffData: Promise<unknown> }).ffData;
 try {
   if (COMMIT.test(location.pathname)) {
-    commitPageHtml(mdv, readSync<ReviewCommit>(api)).then(replaceDocument, failed);
+    commitPageHtml(mdv, readSync<ReviewCommit>(`/api${location.pathname}${location.search}`)).then(replaceDocument, failed);
   } else if (/\/items\/[^/]+\/files?(\/|$)/.test(location.pathname)) {
-    agentFileHtml(mdv, readSync<AgentFileModel>(api)).then(showSandboxed, failed);
+    data.then((m) => agentFileHtml(mdv, m as AgentFileModel)).then(showSandboxed, failed);
   } else {
     renderCommitPages();
-    stackPageHtml(mdv, readSync<ReviewStack>(api)).then(replaceDocument, failed);
+    data.then((m) => stackPageHtml(mdv, m as ReviewStack)).then(replaceDocument, failed);
   }
 } catch (e) {
   failed(e);

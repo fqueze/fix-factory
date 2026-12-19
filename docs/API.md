@@ -121,9 +121,9 @@ script renders it with md-viewer's renderers (served under `/review-lib/`), and 
 API (the stack-viewer's `lib/api.js`): 502 without one, or when it failed.
 
 ### GET /requests/<id>/(stacks/<stack>/review|review/<sha>|patches/<patch>/view|pushes/<push>/view|items/<item>/debug|items/<item>/files/<name>|items/<item>/file)
-The review pages' shell (`src/server/review.html`): its script (`src/view/html/review-page.ts`) reads the page's data
-(below, the same path under `/api`) and renders it in place of the shell, before the page's load event (a commit's
-page is a review page's frame, which md-viewer's script listens to once it loaded). An agent's file is shown in a
+The review pages' shell (`src/server/review.html`): it asks for the page's data (below, the same path under `/api`)
+while its script (`src/view/html/review-page.ts`) loads, which renders it in place of the shell; a commit's page,
+before the page's load event (it is a review page's frame, which md-viewer's script listens to once it loaded). An agent's file is shown in a
 sandboxed frame (scripts, no same origin, no network but the page's inline styles and scripts): it can hold the
 agent's raw HTML. 404 for an unknown request, stack, patch, push, item or file.
 

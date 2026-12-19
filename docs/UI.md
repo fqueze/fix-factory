@@ -76,9 +76,9 @@ and the pages their links open (stack review, patch and push views, an item's fi
   agent's file): their own pages, linked from the page. The server reads their data with md-viewer's API
   (`stack-review.ts`, `review-pages.ts`, `agent-files.ts`); `html/review-page.ts` renders it in the browser with
   md-viewer's own renderers (served by `review-lib.ts`, its Node built-ins stood in for by `html/node-shims.ts`) and
-  the factory's part (`html/review.ts`: what sends comments, approvals, bug numbers). A review page is in place
+  the factory's part (`html/review.ts`: what sends comments, approvals, bug numbers). A commit's page is in place
   before its load event (md-viewer's stack page listens to a commit's frame once it loaded): its data is read
-  synchronously. What git says of their commits is kept by sha, on disk too (`git-answers.ts`), and read ahead for
+  synchronously; the other pages' data is asked for by their shell while the modules load. What git says of their commits is kept by sha, on disk too (`git-answers.ts`), and read ahead for
   each stack of an open request a couple of seconds after it changed, so that its page comes at once. An agent's
   file shows in a sandboxed frame: it can hold the agent's raw HTML.
 - **Models** (`src/view/model/`): pure, I/O only through `ModelEnv` (`env.ts`); `common.ts` the state helpers they
