@@ -60,7 +60,7 @@ describe("a stack's test plans", () => {
     const [m] = buildRequestModel(r, env).testPlans;
     assert.deepEqual(m.entries.map((e) => [e.patch, e.text, e.waits]), [["p-panel", "- Widened the race.", undefined]]);
     r.patches["p-panel"].testPlanSent = { revision: 327083, text: "- Widened the race.", t: "2026-10-16T08:00:00.000Z" };
-    const html = testPlansPanel(buildRequestModel(r, env).testPlans[0]).value;
+    const html = testPlansPanel(buildRequestModel(r, env).testPlans[0], { ...view, lazy: (_f, c) => c() }).value;
     assert.match(html, /^<details class="tp-panel" data-fold="test-plans-[^"]+" data-view="tp:r-20261005-newtab:[^"]+">/);
     assert.match(html, /disabled title="D327083 has it">/);
   });

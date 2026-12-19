@@ -5,7 +5,7 @@ import { MIN_FREE_GB, WORKTREE_GB } from "../../lib/disk.ts";
 import { canRetry } from "../../state/flags.ts";
 import { reviewStatus } from "../../state/approval.ts";
 import type { ItemState, ItemView, JobView, PatchView, RequestState } from "../../types.ts";
-import { flagItemOf, flagText } from "../../server/pages/actions.ts";
+import { flagItemOf, flagText } from "./flags.ts";
 import { actionKind, isDropped, isLandable, jobLabel, jobNoun, modelLabel, refusedOf, scoped, selfReview, type StateClass } from "../../server/pages/common.ts";
 import type { ModelEnv } from "./env.ts";
 

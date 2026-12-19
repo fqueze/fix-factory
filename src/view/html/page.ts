@@ -16,7 +16,7 @@ import type { PushExtras } from "../model/pushes.ts";
 
 // A request's parts, by key (their data-view attribute).
 export function requestParts(model: RequestModel, env: ViewEnv): Record<string, Html> {
-  return { ...summaryParts(model.summary, env), ...Object.fromEntries(model.testPlans.map((m) => [`tp:${m.request}:${m.stack}`, testPlansPanel(m)])), ...rowParts(model.id, model.rows, env.now) };
+  return { ...summaryParts(model.summary, env), ...Object.fromEntries(model.testPlans.map((m) => [`tp:${m.request}:${m.stack}`, testPlansPanel(m, { ...env, lazy: (f, content) => content() })])), ...rowParts(model.id, model.rows, env.now) };
 }
 
 const versions = new Map<string, string>(); // per request, the version of the model its parts show

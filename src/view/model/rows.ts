@@ -2,7 +2,7 @@
 // segments the page joins with " · ". Keyed by the row's fold: item-<id>, patch-<id>, fix-<item> (a fix of several
 // patches: its line), with each patch of such a fix's own line (its review, landable…) by patch id.
 import { REQUEST_STEPS } from "../../server/commands.ts";
-import { flagItemOf, flagPlaceOf } from "../../server/pages/actions.ts";
+import { flagItemOf, flagPlaceOf } from "./flags.ts";
 import { actionKind, isDraft, isDropped, isLandable, isLanded, itemOf, landoReady, stackOfPatch, stateClass, type StateClass } from "../../server/pages/common.ts";
 import { outOfLatestFix } from "../../state/patch-ids.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";

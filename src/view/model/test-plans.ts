@@ -1,6 +1,8 @@
 // The test plans of a stack's patches, for the panel that reviews them and sets them on their revisions together.
 import { isDropped, isLanded, itemOf, jobsOf, stackPatches } from "../../server/pages/common.ts";
 import type { PatchView, RequestState, StackView } from "../../types.ts";
+import type { ModelEnv } from "./env.ts";
+import { jobLine, type JobLine } from "./bodies.ts";
 
 export interface TestPlanEntry {
   patch: string;
@@ -11,6 +13,7 @@ export interface TestPlanEntry {
   revisable: boolean; // its agent wrote it, and can revise it
   setting: boolean; // being set on its revision
   writing?: string; // the job of the agent writing or revising it
+  job?: JobLine; // its line
   waits?: string; // why it can't be sent now (its revision has it, it's being set…); none: to send
   tests: string[]; // its item's, linked in its text
 }
@@ -25,7 +28,7 @@ export function settingTestPlan(r: RequestState, p: PatchView): boolean {
   return jobsOf(r).patch(p.id).some((j) => j.purpose?.key.startsWith(`set-test-plan:${p.id}:`) && j.endedAt === undefined);
 }
 
-export function buildTestPlans(r: RequestState, s: StackView): TestPlans | undefined {
+export function buildTestPlans(r: RequestState, s: StackView, env: ModelEnv = {}): TestPlans | undefined {
   const patches = livePatches(r, s);
   const writing = (p: PatchView) => jobsOf(r).patch(p.id).findLast((j) => j.purpose?.what === "test-plan" && j.endedAt === undefined);
   const shown = patches.filter((p) => !isDropped(r, p) && (p.testPlan ?? p.testPlanSent?.text ?? writing(p)) !== undefined).reverse();
@@ -47,7 +50,7 @@ export function buildTestPlans(r: RequestState, s: StackView): TestPlans | undef
         ...(sent ? { sent: { revision: sent.revision, t: sent.t, text: sent.text } } : {}),
         revisable: p.testPlan !== undefined,
         setting,
-        ...(job ? { writing: job.job } : {}),
+        ...(job ? { writing: job.job, job: jobLine(r, job, env) } : {}),
         ...(waits === undefined ? {} : { waits }),
         tests: itemOf(r, p)?.group.tests ?? [],
       };

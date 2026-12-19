@@ -1,8 +1,8 @@
 // What a work item's or patch's row shows once opened: the item's failure, cause, DEBUG commits and jobs; a patch's
 // test plan, your comments and their answers, its deps, its review comments. Its diffs and its critical review's
 // report are read when it opens (patchExtras: GET /api/requests/<id>/patches/<patch>/extras).
-import { flagControlsOf, hasAuthorSession } from "../../server/pages/actions.ts";
-import { isDropped, isLanded, itemOf, jobCost, jobLabel, jobsOf, landedOutside, modelLabel, patchTitle, plural, stateClass, type RenderContext } from "../../server/pages/common.ts";
+import { flagControlsOf, hasAuthorSession } from "./flags.ts";
+import { isDropped, isLanded, itemOf, jobCost, jobLabel, jobsOf, landedOutside, modelLabel, patchTitle, plural, stateClass } from "../../server/pages/common.ts";
 import { answerTo } from "../../server/review-annotations.ts";
 import { isPushJob } from "../../state/flags.ts";
 import { isAnswered as isAnsweredComment } from "../../state/landing.ts";
@@ -116,8 +116,6 @@ export function patchExtras(r: RequestState, m: PatchBody, readData: (rel: strin
   return out;
 }
 
-// What the factory's sentences need of a render's context: none of its markup.
-const NO_MARKUP = { profilerOrigin: "", baseUrl: "", now: 0 };
 
 function itemBody(r: RequestState, i: ItemView, env: ModelEnv): ItemBody {
   const g = i.group;
@@ -153,7 +151,7 @@ function talks(r: RequestState, i: ItemView, env: ModelEnv): boolean {
   const s = itemStatus(r, i, env);
   const flag = s.flag === undefined ? undefined : r.needsUser.find((n) => n.key === s.flag);
   const asks = flag !== undefined || s.stalled === true;
-  const itsBox = flag ? flagControlsOf(r, flag, { ...env, ...NO_MARKUP } as RenderContext).talks : undefined;
+  const itsBox = flag ? flagControlsOf(r, flag, env).talks : undefined;
   if ((asks && itsBox !== false) || s.cls === "run" || ["fixed", "landed", "left as-is", "handed back", "taken over"].includes(i.state)) return false;
   return hasAuthorSession(r, i.id);
 }

@@ -32,7 +32,7 @@ import { dryRunJobs, type TryJob } from "../cli/task-set.ts";
 import { pageCommandId, type CommandInput } from "../state/commands.ts";
 import type { CommandSink, StateSource } from "./state-source.ts";
 import { runDir, runExit, sendInput, startRun } from "../cli/mozphab.ts";
-import { mozPhabCommand, mozPhabReorgCommand, reorgStack } from "./pages/actions.ts";
+import { mozPhabCommand, mozPhabReorgCommand, reorgStack } from "../view/model/flags.ts";
 import type { ModelEnv } from "../view/model/env.ts";
 import { buildRequestModel, modelVersion, type RequestModel } from "../view/model/request.ts";
 import { patchExtras } from "../view/model/bodies.ts";
@@ -258,6 +258,13 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
         // One asked for by a short sha: found under its own.
         diffStats.set(sha, stats.get(sha) ?? [...stats].find(([k]) => k.startsWith(sha))?.[1]);
         statsWanted.delete(sha);
+      }
+      // Models show them: those of the requests with these patches are built again.
+      const read = new Set(shas);
+      for (const r of opts.state.listRequests()) {
+        if (!Object.values(r.patches).some((p) => read.has(p.sha))) continue;
+        models.delete(r);
+        tellModel(r.id);
       }
     };
     execFile("git", ["show", "--numstat", "--format=%H", ...shas], { cwd: opts.config.firefoxRepo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
@@ -503,8 +510,8 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
 
   // What models read besides a request's state.
   function modelEnv(): ModelEnv {
-    const { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl } = ctx(undefined);
-    return { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl };
+    const { maxAgents, maxWorktrees, maxBuilds, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl, bugzillaEmail, mozPhab, terminal, diffStat, worktrees } = ctx(undefined);
+    return { maxAgents, maxWorktrees, maxBuilds, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl, bugzillaEmail, mozPhab, terminal, diffStat, worktrees };
   }
 
   function ctx(req: IncomingMessage | undefined, open?: string[]): RenderContext {

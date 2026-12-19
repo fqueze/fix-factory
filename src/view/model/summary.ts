@@ -4,6 +4,7 @@ import { REQUEST_STEPS } from "../../server/commands.ts";
 import { hasBug, isDropped, jobLabel, jobsOf, needsYou, plural, pushStatus, requestCost, requestName, routeOutcome, sectionOf, type Section } from "../../server/pages/common.ts";
 import type { RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
+import { requestActions, requestMenu, type PhabCheck, type RequestActions } from "./flags.ts";
 import { needsYouDetail, requestProgress, submittedDetail, type Progress } from "./progress.ts";
 
 export interface RequestSummary {
@@ -23,6 +24,9 @@ export interface RequestSummary {
   createdAt: string;
   finishedAt?: string;
   updatedAt: string;
+  oneStack: boolean; // one stack: its ⋯ menu is on the request's line
+  menu?: PhabCheck;
+  actions: RequestActions; // its own ⚑s, under its name
 }
 
 export function buildSummary(r: RequestState, env: ModelEnv): RequestSummary {
@@ -46,6 +50,8 @@ export function buildSummary(r: RequestState, env: ModelEnv): RequestSummary {
     createdAt: r.createdAt,
     ...(r.finishedAt === undefined ? {} : { finishedAt: r.finishedAt }),
     updatedAt: r.updatedAt,
+    ...requestMenu(r),
+    actions: requestActions(r, env),
   };
 }
 
