@@ -3,7 +3,7 @@ import { freeDiskGB as diskFree } from "../lib/disk.ts";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -33,6 +33,9 @@ import { pageCommandId, type CommandInput } from "../state/commands.ts";
 import type { CommandSink, StateSource } from "./state-source.ts";
 import { runDir, runExit, sendInput, startRun } from "../cli/mozphab.ts";
 import { mozPhabCommand, mozPhabReorgCommand, reorgStack } from "./pages/actions.ts";
+import type { ModelEnv } from "../view/model/env.ts";
+import { buildRequestModel, modelVersion, type RequestModel } from "../view/model/request.ts";
+import { overviewOrder } from "../view/model/summary.ts";
 
 export interface ServerOptions {
   config: Pick<FactoryConfig, "port" | "profilerOrigin" | "profilerPort" | "stackViewerCommand" | "mozPhabCommand" | "mdViewerCommand" | "diffViewerCommand" | "stateDir" | "maxAgents" | "maxWorktrees" | "maxBuilds" | "allowedHosts" | "bugzillaEmail" | "worktreesDir" | "firefoxRepo"> & Partial<Pick<FactoryConfig, "baseRef" | "claudeCommand">>;
@@ -82,6 +85,23 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/bug-watch.js": { file: "bug-watch.js", type: "text/javascript; charset=utf-8" },
   "/send.js": { file: "send.js", type: "text/javascript; charset=utf-8" },
 };
+
+// A module of src/view/, as the browser runs it: read again when it changed (the factory runs its working tree).
+const viewModules = new Map<string, { mtimeMs: number; text: string }>();
+function viewModule(rel: string): string {
+  const file = join(import.meta.dirname, "..", "view", rel);
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(file).mtimeMs;
+  } catch {
+    throw new HttpError(404, "no such module");
+  }
+  const kept = viewModules.get(rel);
+  if (kept?.mtimeMs === mtimeMs) return kept.text;
+  const text = stripTypeScriptTypes(readFileSync(file, "utf8"));
+  viewModules.set(rel, { mtimeMs, text });
+  return text;
+}
 
 const MAX_BODY = 1 << 20;
 
@@ -151,7 +171,38 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       res.write(data);
     }
   };
-  const unsubscribe = opts.state.subscribe((id) => broadcast(`event: changed\ndata: ${JSON.stringify(id)}\n\n`));
+  // A request's model, kept for its folded state: built again once it changed. Its version goes to the pages (a model
+  // event) when it differs from the one they were last told, a fraction of a second after a burst of changes.
+  const models = new WeakMap<RequestState, { model: RequestModel; version: string }>();
+  function modelOf(r: RequestState): { model: RequestModel; version: string } {
+    let m = models.get(r);
+    if (!m) {
+      const model = buildRequestModel(r, modelEnv());
+      models.set(r, (m = { model, version: modelVersion(model) }));
+    }
+    return m;
+  }
+  const told = new Map<string, string>();
+  const modelTimers = new Map<string, NodeJS.Timeout>();
+  function tellModel(id: string): void {
+    if (modelTimers.has(id) || !sseClients.size) return;
+    modelTimers.set(
+      id,
+      setTimeout(() => {
+        modelTimers.delete(id);
+        const r = opts.state.getRequest(id);
+        if (!r) return;
+        const { version } = modelOf(r);
+        if (told.get(id) === version) return;
+        told.set(id, version);
+        broadcast(`event: model\ndata: ${JSON.stringify({ request: id, version })}\n\n`);
+      }, 300),
+    );
+  }
+  const unsubscribe = opts.state.subscribe((id) => {
+    broadcast(`event: changed\ndata: ${JSON.stringify(id)}\n\n`);
+    tellModel(id);
+  });
   // Keeps idle connections from being dropped by proxies, finds dead clients, and lets pages notice a dead
   // connection (a laptop waking up): an event they see, not a comment.
   const heartbeat = setInterval(() => broadcast("event: ping\ndata: \n\n"), HEARTBEAT_MS);
@@ -177,6 +228,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     close(callback?: (err?: Error) => void) {
       unsubscribe();
       clearInterval(heartbeat);
+      for (const t of modelTimers.values()) clearTimeout(t);
       for (const res of sseClients) {
         res.end();
       }
@@ -447,7 +499,13 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return { requests: keys.filter((x) => x.startsWith("r ")).map((x) => x.slice(2)), folds };
   }
 
-  function ctx(req: IncomingMessage, open?: string[]): RenderContext {
+  // What models read besides a request's state.
+  function modelEnv(): ModelEnv {
+    const { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle } = ctx(undefined);
+    return { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle };
+  }
+
+  function ctx(req: IncomingMessage | undefined, open?: string[]): RenderContext {
     // Those running, of every request's jobs (tens of thousands): one pass.
     let runningBuilds = 0;
     let runningAgents = 0;
@@ -460,10 +518,10 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       }
     }
     return {
-      profilerOrigin: profilerOrigin(req),
+      profilerOrigin: req ? profilerOrigin(req) : "",
       // The profiler front end fetches the profile from the browser, so it needs the
       // address the browser used, not the interface the server listens on.
-      baseUrl: `http://${req.headers.host ?? `localhost:${opts.config.port}`}`,
+      baseUrl: `http://${req?.headers.host ?? `localhost:${opts.config.port}`}`,
       now: now(),
       maxAgents: opts.config.maxAgents,
       maxWorktrees: opts.config.maxWorktrees,
@@ -481,7 +539,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       testElsewhere: (test, request) =>
         opts.state.listRequests().find((x) => x.id !== request && x.step !== "done" && x.kind !== "unrouted" && Object.values(x.items).some((i) => i.state !== "handed back" && i.group.tests.includes(test))),
       commitTitle,
-      activity: (request, job) => renderActivity(request, job, activity(request, job, req), ctx(req)),
+      activity: (request, job) => renderActivity(request, job, activity(request, job, req!), ctx(req)),
       sessionCost,
       diffStat,
       commitDiff,
@@ -561,6 +619,20 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       const cut = render(within) ?? (within ? render() : null);
       if (!cut) throw new HttpError(404, "no such fold");
       return send(res, 200, "text/html; charset=utf-8", cut[1]);
+    }
+    // The requests' summaries, in the overview's order, each with its model's version.
+    if (path === "/api/requests") {
+      const all = opts.state.listRequests();
+      const requests = Object.fromEntries(all.map((r) => [r.id, { version: modelOf(r).version, summary: modelOf(r).model.summary }]));
+      return send(res, 200, "application/json", JSON.stringify({ profilerOrigin: profilerOrigin(req), order: overviewOrder(all), requests }));
+    }
+    if ((m = path.match(/^\/api\/requests\/([^/]+)\/model$/))) {
+      const { model, version } = modelOf(getRequest(decodeURIComponent(m[1])));
+      return send(res, 200, "application/json", JSON.stringify({ version, profilerOrigin: profilerOrigin(req), model }));
+    }
+    // The page's modules, their types stripped: no build step.
+    if ((m = path.match(/^\/view\/html\/([\w-]+)\.ts$/))) {
+      return send(res, 200, "text/javascript; charset=utf-8", viewModule(`html/${m[1]}.ts`));
     }
     if (path === "/fragments/main") {
       return send(res, 200, "text/html; charset=utf-8", renderMain(opts.state.listRequests(), { ...ctx(req, url.searchParams.getAll("open")), openFolds: openedOf(req).folds }).value);

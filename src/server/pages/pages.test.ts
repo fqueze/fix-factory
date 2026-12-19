@@ -9,6 +9,7 @@ import type { JobView, RequestState, StackView } from "../../types.ts";
 import { groupLabel, isLandable, jobLabel, linkify, linkRequestText, pushStatus, stackOfPatch, requestName, type RenderContext } from "./common.ts";
 import { renderOverview, renderRecentPushes, renderStrip } from "./overview.ts";
 import { IDLE, itemBucket, itemSentence, needsYouDetail, progressLine, requestProgress, runningSentence } from "./progress.ts";
+import { itemStatus } from "../../view/model/progress.ts";
 import { configTable, diff, lineDiff, parseConfig, nextPushLine, notStackedHead, renderRequest, requestSummary } from "./request.ts";
 import { approvePushControls, flagText, mozPhabCommand } from "./actions.ts";
 import { conversationOf, renderActivity } from "./activity.ts";
@@ -176,7 +177,7 @@ describe("overview", () => {
     const r = get("r-20260930-errorsummary");
     assert.equal(requestSummary(r), "");
     const head = page.slice(page.indexOf('id="req-r-20260930-errorsummary"'));
-    assert.match(head.slice(0, head.indexOf("</summary>")), /<span class="rsum"><span class="rprog"><span class="pbar" title="1 landed"><span class="landed" style="flex-grow:1"><\/span><\/span><span class="landed">1 landed<\/span><\/span><\/span>/);
+    assert.match(head.slice(0, head.indexOf("</summary>")), /<span class="rsum"[^>]*><span class="rprog"><span class="pbar" title="1 landed"><span class="landed" style="flex-grow:1"><\/span><\/span><span class="landed">1 landed<\/span><\/span><\/span>/);
   });
 
   it("lists the try pushes still running across requests, each linked to its row in its request", () => {
@@ -204,10 +205,10 @@ describe("overview", () => {
 describe("one fixture per step of docs/MVP.md", () => {
   it("1. request: text from the main box, titled by its text, while route-request runs", () => {
     const h = expanded("r-20261015-sessionstore");
-    assert.match(h, /<span class="rname">Burn down browser\/components\/sessionstore\/test, skip the mac pools for now<\/span>/);
+    assert.match(h, /<span class="rname"[^>]*>Burn down browser\/components\/sessionstore\/test, skip the mac pools for now<\/span>/);
     assert.match(h, /not routed yet/);
     assert.match(h, /<span class="res run">route request<\/span>/);
-    assert.match(h, /<span class="rsum"><span class="rprog"><span class="sub">nothing to work on yet<\/span><\/span> · not routed yet: a new request, or more for an active one\? · route request<\/span>/, "its own job isn't a group");
+    assert.match(h, /<span class="rsum"[^>]*><span class="rprog"><span class="sub">nothing to work on yet<\/span><\/span> · not routed yet: a new request, or more for an active one\? · route request<\/span>/, "its own job isn't a group");
   });
   it("1. request: once routed, its title, your prompt under it, and try's counts without the failed jobs' list", () => {
     const r = structuredClone(source.getRequest("r-20261010-xpcshell-cwd")!);
@@ -215,7 +216,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.text = "Fix the failures of the try push, and see my notes in /tmp/triage.md";
     r.pushes.initial = { ...r.pushes.initial, result: "failures", summary: "133 jobs, 45 failed: test-a (testfailed), test-b (testfailed)" };
     const top = renderRequest(r, ctx, true).value.split("</summary>")[0];
-    assert.match(top, /<span class="rname">xpcshell: failures of try abc<\/span>/);
+    assert.match(top, /<span class="rname"[^>]*>xpcshell: failures of try abc<\/span>/);
     assert.match(top, /<span class="rprompt" title="Fix the failures of the try push, and see my notes in \/tmp\/triage.md">Fix the failures of the try push, and see my notes in \/tmp\/triage.md<\/span>/);
     assert.match(top, /try: 133 jobs, 45 failed</);
     assert.doesNotMatch(top, /test-a \(testfailed\)/);
@@ -253,9 +254,9 @@ describe("one fixture per step of docs/MVP.md", () => {
     // Its sentence: what the stack's push waits for, try or your approval.
     r.pushes = { v: { id: "v", purpose: "p", title: "Verify the stack", command: [] } };
     r.needsUser.push({ key: "approve-push:v", action: "Approve try push v", detail: "", push: "v", since: r.createdAt });
-    assert.equal(itemSentence(r, i, ctx).text.value, "waiting for your approval of the stack's try push “Verify the stack”");
+    assert.equal(itemStatus(r, i, ctx).text, "waiting for your approval of the stack's try push “Verify the stack”");
     r.pushes.v.rev = "abc";
-    assert.equal(itemSentence(r, i, ctx).text.value, "waiting for the stack's try push “Verify the stack”");
+    assert.equal(itemStatus(r, i, ctx).text, "waiting for the stack's try push “Verify the stack”");
     delete r.pushes.v.title;
     assert.equal(itemSentence(r, i, ctx).text.value, "waiting for the stack&#39;s try results");
   });
@@ -427,7 +428,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     const h = expanded("r-20261013-tab-failures");
     const said = "restart the browser_pinnedTabs.js item, it has been waiting for a build slot since this morning";
     const summary = h.slice(0, h.indexOf("</summary>"));
-    assert.match(summary, /<span class="rline"><span class="needs-you">2 need you/, "what needs you on its own line");
+    assert.match(summary, /<span class="rline"[^>]*><span class="needs-you">2 need you/, "what needs you on its own line");
     assert.match(summary, /<span class="rprog"><span class="pbar"[^>]*>[^]*?<\/span><span class="working">1 working<\/span> · <span class="to-review">1 to review<\/span> · <span class="pending">1 pending<\/span><\/span> · answering you<\/span>/);
     assert.ok(!summary.includes('data-key="recovery:j-recover"'), "its answer isn't in the summary");
     const body = h.slice(h.indexOf('<div class="rbody">'));
@@ -545,7 +546,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.equal(state("i-wait"), "waiting for a build slot (0 builds running)");
     assert.equal(state("i-done"), "closed: already fixed by bug 2078564");
     assert.match(h, /<span class="rprog"><span class="pbar"[^>]*>.*?<\/span><span class="working">2 working<\/span>/);
-    assert.match(h, /<span class="rline"><span class="needs-you">6 need you/);
+    assert.match(h, /<span class="rline"[^>]*><span class="needs-you">6 need you/);
   });
   it("asks to retry a crashed reviewer, not to resume its author; and shows every ⚑ of a group, each with its answers", () => {
     const D = "r-20261015-downloads-stuck";
@@ -1234,14 +1235,14 @@ describe("one fixture per step of docs/MVP.md", () => {
     r.patches["p-focus"].revision = 5;
     assert.ok(renderRequest(r, ctx, true).value.includes(button), "whatever the step, once a patch is on Phabricator");
     r.step = "review comments";
-    assert.match(renderRequest(r, ctx, true).value, /<span class="rright">[^]*?<details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><form[^]*?Check Phabricator now<\/button><\/form>[^]*?<\/details><\/span>/, "one stack: on the request's line");
+    assert.match(renderRequest(r, ctx, true).value, /<span class="rright"[^>]*>[^]*?<details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><form[^]*?Check Phabricator now<\/button><\/form>[^]*?<\/details><\/span>/, "one stack: on the request's line");
     r.jobs["j-poll"] = { job: "j-poll", kind: "script", name: "phab.ts poll", cmd: [], cwd: "", pid: 1, pidStartTime: 1, startedAt: "2026-10-16T07:00:00.000Z", endedAt: "2026-10-16T07:30:00.000Z", exitCode: 0 };
     assert.match(renderRequest(r, ctx, true).value, /last checked <span data-since="2026-10-16T07:30:00.000Z">/);
     delete r.jobs["j-poll"].endedAt;
     // Said once, in its menu, which stays in place; not also on the request's line.
     const checking = renderRequest(r, ctx, true).value;
     assert.match(checking, /<details class="menu"><summary class="btn small" title="Checking Phabricator…">⋯<\/summary><div class="menu-items"><span class="sub working">checking Phabricator…<\/span>/);
-    assert.doesNotMatch(checking.slice(0, checking.indexOf('<span class="rright">')), /Phabricator/);
+    assert.doesNotMatch(checking.slice(0, checking.indexOf('<span class="rright"')), /Phabricator/);
     r.jobs["j-poll"].endedAt = "2026-10-16T07:31:00.000Z";
     r.jobs["j-poll"].exitCode = 1;
     r.jobs["j-poll"].error = "differential.revision.search: HTTP 429";
@@ -1310,7 +1311,7 @@ describe("one fixture per step of docs/MVP.md", () => {
     assert.equal(box(r), null);
     // Filed, it names the request (its only stack).
     const filed = renderRequest(r, ctx, true).value;
-    assert.match(filed, /<span class="rname"><a class="bug" href="[^"]*2079009" target="_blank" rel="noopener">Bug 2079009<\/a> /);
+    assert.match(filed, /<span class="rname"[^>]*><a class="bug" href="[^"]*2079009" target="_blank" rel="noopener">Bug 2079009<\/a> /);
     assert.doesNotMatch(filed, /Meta bug: <a/);
   });
 

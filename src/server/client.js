@@ -337,14 +337,18 @@
           var old = +el.dataset.seq > s && fresh.querySelector('[data-request="' + CSS.escape(el.dataset.request) + '"]');
           if (old) old.replaceWith(el);
         });
-        var typed = typedFields(main);
-        var typing = keepTyping(main, fresh);
-        // The finished requests you unfolded stay so.
-        var rest = main.querySelector("#finished-rest[open]") && fresh.querySelector("#finished-rest");
-        if (rest) rest.open = true;
-        main.replaceChildren(fresh);
-        restoreFields(main, typed);
-        typing();
+        if (window.factoryView) {
+          window.factoryView.morphChildren(main, fresh);
+        } else {
+          var typed = typedFields(main);
+          var typing = keepTyping(main, fresh);
+          // The finished requests you unfolded stay so.
+          var rest = main.querySelector("#finished-rest[open]") && fresh.querySelector("#finished-rest");
+          if (rest) rest.open = true;
+          main.replaceChildren(fresh);
+          restoreFields(main, typed);
+          typing();
+        }
         mainShown = s;
         reopenFolds(main);
         closeSentTestPlans(main);
@@ -426,11 +430,17 @@
           var old = el.querySelector('details[data-push="' + CSS.escape(push) + '"] .ptasks[data-loaded]');
           if (old) box.replaceWith(old);
         });
-        var typed = typedFields(el);
-        var typing = keepTyping(el, fresh);
-        el.replaceWith(fresh);
-        restoreFields(fresh, typed);
-        typing();
+        // Morphed in, around the parts its model renders (src/view/html/page.ts), when that script runs.
+        if (window.factoryView) {
+          window.factoryView.morph(el, fresh);
+          fresh = el;
+        } else {
+          var typed = typedFields(el);
+          var typing = keepTyping(el, fresh);
+          el.replaceWith(fresh);
+          restoreFields(fresh, typed);
+          typing();
+        }
         reopenFolds(fresh);
         restoreScroll(fresh);
         closeSentTestPlans(fresh);
@@ -931,7 +941,7 @@
   }, 10000);
   function connect() {
     source = new EventSource("/events");
-    ["open", "hello", "changed", "ping"].forEach(function (type) {
+    ["open", "hello", "changed", "model", "ping"].forEach(function (type) {
       source.addEventListener(type, seen);
     });
     source.addEventListener("hello", function (event) {
@@ -942,8 +952,13 @@
       if (connectedOnce) {
         refreshMain();
         refreshStrip();
+        document.dispatchEvent(new CustomEvent("factory:resync"));
       }
       connectedOnce = true;
+    });
+    // A request's model changed: the parts it renders update (src/view/html/page.ts).
+    source.addEventListener("model", function (event) {
+      document.dispatchEvent(new CustomEvent("factory:model", { detail: JSON.parse(event.data) }));
     });
     source.addEventListener("changed", function (event) {
       scheduleRefresh(JSON.parse(event.data));

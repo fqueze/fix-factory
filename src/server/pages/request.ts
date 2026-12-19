@@ -4,6 +4,10 @@ import { md, remarkup } from "./md.ts";
 import { capitalized, frontmatter, type Frontmatter } from "./remarkup.ts";
 import { findingsOf, isOpen, type FindingEntry } from "../../state/issue-findings.ts";
 import { REQUEST_STEPS } from "../commands.ts";
+import { configEntries, inWords, requestSummary } from "../../view/model/summary.ts";
+export { requestSummary };
+import { buildSummary } from "../../view/model/summary.ts";
+import { summaryParts } from "../../view/html/summary.ts";
 import type { BugDraft, InlineComment, ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, Regression, RequestState, ReviewPatchReport, ReviewerStatus, StackView } from "../../types.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";
 import { isAnswered } from "../../state/landing.ts";
@@ -80,20 +84,16 @@ export function renderRequest(r: RequestState, ctx: RenderContext, open = ctx.op
 }
 
 function renderRequestIn(r: RequestState, ctx: RenderContext, open: boolean): Html {
-  const needs = needsYou(r);
-  const cost = requestCost(r, ctx);
-  const summary = requestSummary(r);
-  const progress = requestProgress(r, ctx);
-  // One stack: its buttons are the request's, at the top right, and its meta bug, once filed, names the request.
+  const parts = Object.values(summaryParts(buildSummary(r, ctx), ctx));
+  // One stack: its buttons are the request's, at the top right.
   const stacks = liveStacks(r);
   const one = stacks.length === 1 ? stacks[0] : undefined;
-  const meta = r.metaBug && hasBug(r.metaBug) ? r.metaBug : undefined;
-  return html`<details class="req${needs ? " needs" : ""}" id="req-${r.id}" data-request="${r.id}" data-section="${sectionOf(r)}"${open ? html` open` : null}>
+  return html`<details class="req${needsYou(r) ? " needs" : ""}" id="req-${r.id}" data-request="${r.id}" data-section="${sectionOf(r)}"${open ? html` open` : null}>
     <summary>
-      <span class="rname">${meta ? html`<a class="bug" href="${bugUrl(meta.bug!)}" target="_blank" rel="noopener">Bug ${meta.bug}</a> ${r.metaBug!.draft?.summary ?? requestName(r)}` : requestName(r)}</span>
-      <span class="rsum"><span class="rprog">${progressLine(progress, submittedDetail(r, ctx), true, "", true)}</span>${summary ? ` · ${summary}` : null}</span>
-      <span class="rline">${needsYouLine(progress, needsYouDetail(r, progress))}${r.title && r.text.trim() ? html`<span class="rprompt" title="${r.text}">${linkRequestText(r.text.trim().split("\n")[0])}</span>` : null}</span>
-      <span class="rright">${cost > 0 ? html`<a class="cost hide-sm" href="${profileUrl(ctx, r.id)}" target="_blank" rel="noopener" title="What the agents of this request cost so far: its profile">${formatCost(cost)}</a>` : null}</span>
+      ${parts[0]}
+      ${parts[1]}
+      ${parts[2]}
+      ${parts[3]}
       ${one ? html`<span class="rmenu">${stackMenu(r, one, ctx)}</span>` : null}
       ${actionsSummary(r, ctx)}
     </summary>
@@ -102,36 +102,6 @@ function renderRequestIn(r: RequestState, ctx: RenderContext, open: boolean): Ht
       open || sectionOf(r) === "active" ? reopen(renderRequestBody(r, ctx), ctx.openFolds?.get(r.id)) : html`<div class="rbody" data-lazy><a href="${requestUrl(r.id)}">Open this request</a></div>`
     }
   </details>`;
-}
-
-// What the progress bar of its groups doesn't say: what became of unrouted text, the config being written, what the
-// request's own jobs do, try.
-export function requestSummary(r: RequestState): string {
-  const parts: string[] = [];
-  if (r.kind === "unrouted") {
-    parts.push(r.step === "done" ? routeOutcome(r) : "not routed yet: a new request, or more for an active one?");
-  } else if (r.step === "request") {
-    const keys = configEntries(r).map(([k]) => k);
-    parts.push(keys.length ? `config: ${keys.join(", ")}` : "turning the request into a config");
-  }
-  // Polling Phabricator is said in its ⋯ menu.
-  const own = jobsOf(r).all.filter((j) => j.item === undefined && j.endedAt === undefined && j.purpose?.push === undefined && j.name !== "phab.ts poll");
-  parts.push(...new Set(own.map((j) => jobLabel(j.name))));
-  // Once submitted, its progress says where its revisions stand, not try.
-  const submitted = Object.values(r.patches).some((p) => p.revision !== undefined && !isDropped(r, p));
-  if (r.step === "done" || (submitted && REQUEST_STEPS.indexOf(r.step) >= REQUEST_STEPS.indexOf("review comments"))) return parts.join(" · ");
-  // Declined pushes say nothing about try; the last one made does, or one waiting for you.
-  const pushes = Object.values(r.pushes).filter((p) => p.declined === undefined);
-  const running = pushes.filter((p) => p.rev && p.result === undefined);
-  const last = pushes.filter((p) => p.rev).at(-1) ?? pushes.at(-1);
-  if (running.length > 1) {
-    const sum = (k: "done" | "total" | "failures") => running.reduce((n, p) => n + (p.progress?.[k] ?? 0), 0);
-    parts.push(`try: ${running.length} pushes, ${sum("done")}/${sum("total")}, ${plural(sum("failures"), "failure")}`);
-  } else if (last) {
-    // Its counts: the failed jobs are listed with the push.
-    parts.push(`try: ${pushStatus(last).split(": ")[0]}`);
-  }
-  return parts.join(" · ");
 }
 
 // What landed, newest first: the first five, the others a click away (with the page: they're few). Its heading folds
@@ -350,30 +320,6 @@ function pushRows(r: RequestState, ctx: RenderContext, active: PushView[], finis
   return html`${shown.length ? html`<div class="rows">${shown.map((p) => pushRowOf(r, p, ctx))}</div>` : null}${
     rest.length ? html`<details class="fold rest" data-fold="finished-rest"><summary>+${rest.length} more</summary>${foldContent(r, ctx, "finished-rest", () => html`<div class="rows">${rest.map((p) => pushRowOf(r, p, ctx))}</div>`)}${gone}</details>` : gone
   }`;
-}
-
-// route-request fills every field, most of them often empty.
-function configEntries(r: RequestState): [string, string][] {
-  return Object.entries(r.config)
-    .map(([k, v]): [string, string] => [k, inWords(v)])
-    .filter(([, v]) => v !== "");
-}
-
-function inWords(v: unknown): string {
-  if (Array.isArray(v)) {
-    return v.map(inWords).filter(Boolean).join(", ");
-  }
-  if (v !== null && typeof v === "object") {
-    return Object.entries(v)
-      .map(([k, x]) => [k, inWords(x)])
-      .filter(([, w]) => w)
-      .map(([k, w]) => `${k} ${w}`)
-      .join(", ");
-  }
-  if (typeof v === "boolean") {
-    return v ? "yes" : "no";
-  }
-  return v === null || v === undefined ? "" : String(v);
 }
 
 // The folder is already in the request's title.
