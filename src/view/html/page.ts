@@ -5,12 +5,13 @@ import type { Html } from "./html.ts";
 import { morph, morphChildren } from "./morph.ts";
 import { summaryParts } from "./summary.ts";
 import { testPlansPanel } from "./test-plans.ts";
+import { rowParts } from "./rows.ts";
 import type { ViewEnv } from "./env.ts";
 import type { RequestModel } from "../model/request.ts";
 
 // A request's parts, by key (their data-view attribute).
 export function requestParts(model: RequestModel, env: ViewEnv): Record<string, Html> {
-  return { ...summaryParts(model.summary, env), ...Object.fromEntries(model.testPlans.map((m) => [`tp:${m.request}:${m.stack}`, testPlansPanel(m)])) };
+  return { ...summaryParts(model.summary, env), ...Object.fromEntries(model.testPlans.map((m) => [`tp:${m.request}:${m.stack}`, testPlansPanel(m)])), ...rowParts(model.id, model.rows, env.now) };
 }
 
 const versions = new Map<string, string>(); // per request, the version of the model its parts show
@@ -40,8 +41,11 @@ async function update(id: string, version?: string): Promise<void> {
 
 function show(id: string, parts: Record<string, Html>): void {
   let holes = false;
+  // One pass over the page: a request has hundreds of parts.
+  const onPage = new Map<string, Element>();
+  for (const el of Array.from(document.querySelectorAll("[data-view]"))) if (!onPage.has(el.getAttribute("data-view")!)) onPage.set(el.getAttribute("data-view")!, el);
   for (const [key, h] of Object.entries(parts)) {
-    const live = document.querySelector(`[data-view="${CSS.escape(key)}"]`);
+    const live = onPage.get(key);
     // Not on the page (a request's body not loaded), or as it was.
     if (!live || shown.get(live) === h.value) continue;
     const t = document.createElement("template");

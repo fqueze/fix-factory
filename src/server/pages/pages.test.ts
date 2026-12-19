@@ -4,16 +4,19 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { FixtureStateSource } from "../state-source.ts";
-import { escapeHtml } from "../html.ts";
+import { escapeHtml, raw } from "../html.ts";
 import type { JobView, RequestState, StackView } from "../../types.ts";
 import { groupLabel, isLandable, jobLabel, linkify, linkRequestText, pushStatus, stackOfPatch, requestName, type RenderContext } from "./common.ts";
 import { renderOverview, renderRecentPushes, renderStrip } from "./overview.ts";
 import { IDLE, itemBucket, itemSentence, needsYouDetail, progressLine, requestProgress, runningSentence } from "./progress.ts";
 import { itemStatus } from "../../view/model/progress.ts";
-import { configTable, diff, lineDiff, parseConfig, nextPushLine, notStackedHead, renderRequest, requestSummary } from "./request.ts";
+import { configTable, diff, lineDiff, parseConfig, nextPushLine, notStackedHead, renderRequest as render, requestSummary } from "./request.ts";
 import { approvePushControls, flagText, mozPhabCommand } from "./actions.ts";
 import { conversationOf, renderActivity } from "./activity.ts";
 import { ITEM_STATES } from "../commands.ts";
+
+// The parts rendered from the request's model carry their key (data-view), which these assertions don't name.
+const renderRequest = (...a: Parameters<typeof render>) => raw(render(...a).value.replace(/ data-view="[^"]*"/g, ""));
 
 const FIXTURES = resolve(import.meta.dirname, "../../../test/fixtures/server");
 const source = new FixtureStateSource(FIXTURES);

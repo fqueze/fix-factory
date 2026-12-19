@@ -8,6 +8,8 @@ import { configEntries, inWords, requestSummary } from "../../view/model/summary
 export { requestSummary };
 import { buildSummary } from "../../view/model/summary.ts";
 import { summaryParts } from "../../view/html/summary.ts";
+import { buildRows, closedTip, fixRowState, ICON_TIPS, patchBucket, patchClass, patchStatus, rowClass, rowPatches, type Rows } from "../../view/model/rows.ts";
+import { patchLineState, rowIcon, rowState } from "../../view/html/rows.ts";
 import { buildTestPlans, livePatches, liveStacks, settingTestPlan } from "../../view/model/test-plans.ts";
 import { lineDiff, reviseTestPlanBox, testPlanBody, testPlansPanel as testPlansPanelHtml } from "../../view/html/test-plans.ts";
 export { lineDiff };
@@ -471,15 +473,18 @@ interface Row {
   lazy?: { r: RequestState; ctx: RenderContext };
   you?: boolean; // waiting for you: the whole row stands out
   bucket?: Bucket; // its color on its left edge, as in the progress bar
+  // Rendered from the request's model (src/view/html/rows.ts): its icon, its state line, in place of cls and state.
+  icon?: Html;
+  stateLine?: Html;
 }
 
 // Opened, the box under its name comes first in the body (clicking in it mustn't fold the row), styled as hanging
 // from its label; its state and trust lines then move under the box.
 function row(x: Row): Html {
-  const lines = html`<span class="state">${x.state}</span>${x.flag ? html`<span class="rowflag">${x.flag}</span>` : null}${x.trust ? html`<span class="trust">${x.trust}</span>` : null}`;
-  const d = html`<details class="row${x.you ? " you" : null}${x.bucket ? ` b-${x.bucket.replaceAll(" ", "-")}` : null}" ${x.anchor} data-fold="${x.fold}"><summary>${x.noIcon ? html`<span></span>` : html`<span class="st ${x.cls}" title="${x.tip ?? ICON_TIPS[x.cls]}"></span>`}<span class="name" title="${x.title}">${x.name}</span><span class="end">${x.end}</span>${lines}${
+  const lines = html`${x.stateLine ?? html`<span class="state">${x.state}</span>`}${x.flag ? html`<span class="rowflag">${x.flag}</span>` : null}${x.trust ? html`<span class="trust">${x.trust}</span>` : null}`;
+  const d = html`<details class="row${x.you ? " you" : null}${x.bucket ? ` b-${x.bucket.replaceAll(" ", "-")}` : null}" ${x.anchor} data-fold="${x.fold}"><summary>${x.noIcon ? html`<span></span>` : (x.icon ?? html`<span class="st ${x.cls}" title="${x.tip ?? ICON_TIPS[x.cls]}"></span>`)}<span class="name" title="${x.title}">${x.name}</span><span class="end">${x.end}</span>${lines}${
     x.warn ? html`<span class="warn">${x.warn}</span>` : null
-  }</summary>${x.under ? html`<div class="under">${x.under}<div class="lines">${raw(lines.value.replace(/ id="patch-[^"]*"/g, ""))}</div></div>` : null}<div class="rowbody">${
+  }</summary>${x.under ? html`<div class="under">${x.under}<div class="lines">${raw(lines.value.replace(/ id="patch-[^"]*"| data-view="[^"]*"/g, ""))}</div></div>` : null}<div class="rowbody">${
     typeof x.body === "function" ? (x.lazy ? foldContent(x.lazy.r, x.lazy.ctx, x.fold, x.body) : x.body()) : x.body
   }</div></details>`;
   return x.ask ? html`<div class="asks">${d}<div class="ask-you">${x.ask}</div></div>` : d;
@@ -555,17 +560,19 @@ function closedFold(r: RequestState, closed: ItemView[], ctx: RenderContext): Ht
   return closed.length ? html`<details class="fold" data-fold="closed-groups"><summary class="sec-head">${sectionHead("Closed", closed.length, costOf(r, closed.flatMap((i) => i.jobs.map((j) => r.jobs[j])), ctx))}</summary>${foldContent(r, ctx, "closed-groups", () => html`<div class="rows compact-rows">${closed.map((i) => itemRows(r, i, ctx))}</div>`)}</details>` : null;
 }
 
+// The rows' icons and state lines, from the request's model.
+function rowsOf(r: RequestState, ctx: RenderContext): Rows {
+  return scoped(r, "rows", () => buildRows(r, ctx));
+}
+function viewParts(r: RequestState, ctx: RenderContext, fold: string): { icon: Html; stateLine: Html } {
+  const m = rowsOf(r, ctx).rows[fold];
+  return { icon: rowIcon(r.id, fold, m), stateLine: rowState(r.id, fold, m, ctx.now) };
+}
+
 // Once a group has a reviewed patch, the patch's row replaces the group's.
 function itemRows(r: RequestState, i: ItemView, ctx: RenderContext): Html {
-  // A commit its author squashed away stays a patch of the group, outside every stack, while a sibling is in one.
-  const stacked = new Set(Object.values(r.stacks).flatMap((s) => s.order));
-  // Closed with its fix in the stack: its row is its patches', with why it was closed, under Closed.
-  const closed = stateClass(i.state) === "closed" && i.state !== "taken over";
-  const own = Object.values(r.patches).filter((p) => p.item === i.id && !isDraft(r, p) && (closed ? stacked.has(p.id) && !outOfLatestFix(r, p) : !isDropped(r, p)));
-  const live = own.some((p) => stacked.has(p.id)) ? own.filter((p) => stacked.has(p.id)) : own;
-  // Patches still drafts (their critical review hasn't passed) get the rows of patches all the same: a line each.
-  const drafts = Object.values(r.patches).filter((p) => p.item === i.id && isDraft(r, p) && !isDropped(r, p));
-  return live.length ? patchRows(r, live, ctx) : drafts.length ? patchRows(r, drafts, ctx) : groupRow(r, i, ctx);
+  const ps = rowPatches(r, i);
+  return ps.length ? patchRows(r, ps, ctx) : groupRow(r, i, ctx);
 }
 
 // What the rows a fold hides cost, on its summary.
@@ -580,76 +587,12 @@ function stateText(r: RequestState, i: ItemView, ctx: RenderContext): Html {
   return html`${s.text}${s.detail ? `: ${s.detail}` : null}`;
 }
 
-// A ready group or patch gets the ✓, even while it waits for the rest of its stack.
-// A closed group's icon, in words: what closed it.
-function closedTip(r: RequestState, i: ItemView): string | undefined {
-  if (r.movedTo?.[i.id]) return `Moved to ${r.movedTo[i.id]}`;
-  if (i.state === "taken over") return "Taken over by you";
-  if (i.state === "handed back") return "Dropped by you: the factory stopped working on it";
-  if (i.state === "left as-is") return `Left as-is${i.detail ? `: ${i.detail}` : ""}`;
-  return undefined;
-}
 
-// A waiting row's icon says what it waits for: its own sentence, as plain text for the tooltip.
-function waitTip(r: RequestState, i: ItemView, ctx: RenderContext): string | undefined {
-  const s = itemSentence(r, i, ctx);
-  if (s.cls !== "wait") return undefined;
-  const text = s.text.value.replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-  return text.replace(/^./, (c) => c.toUpperCase());
-}
 
-// What a work item's or patch's icon means.
-const ICON_TIPS: Record<StateClass, string> = {
-  run: "The factory is working on it",
-  wait: "Waiting",
-  choose: "Up to you: nothing happens to it until you choose",
-  find: "Needs you",
-  ok: "Ready: nothing left for the factory to do",
-  closed: "Closed: dropped, left as-is or handed back",
-  accepted: "Accepted on Phabricator",
-  review: "Needs review on Phabricator",
-  landed: "Landed (closed on Phabricator)",
-  abandoned: "Abandoned on Phabricator",
-  handedover: "Handed over to someone else",
-  draft: "You approved it",
-  selfreview: "Needs your review",
-  resubmit: "To resubmit: it changed since Phabricator got it",
-  dropped: "Dropped by you: the factory stopped working on it",
-};
 
-// A ready patch on Phabricator gets its icon there: accepted (✓), waiting for review (</>), landed (☑); an abandoned
-// one, ✈, whatever its group.
-function phabClass(p: PatchView, cls: StateClass, ctx: RenderContext): StateClass {
-  if (p.review?.status === "abandoned") return "abandoned";
-  if (cls !== "ok") return cls;
-  // Not submitted yet: Phabricator's draft once you self-reviewed it.
-  if (p.revision === undefined) return reviewStatus(p, ctx.fingerprint) === "approved" ? "draft" : "selfreview";
-  // Submitted, its review not read yet, or a draft Phabricator hasn't sent its reviewers yet: waiting for review.
-  return ({ published: "landed", accepted: "accepted", "needs-review": "review", draft: "review" } as const)[p.review?.status as "published" | "accepted" | "needs-review" | "draft"] ?? (p.review === undefined ? "review" : cls);
-}
 
-// A fix's row: its least advanced patch's (one accepted while another waits for review waits for review).
-function fixClass(ps: PatchView[], cls: StateClass, ctx: RenderContext): StateClass {
-  const rank: StateClass[] = ["selfreview", "draft", "review", "accepted", "landed"];
-  const classes = ps.map((p) => phabClass(p, cls, ctx));
-  return classes.reduce((a, b) => (rank.includes(a) && rank.includes(b) && rank.indexOf(b) < rank.indexOf(a) ? b : a));
-}
 
-// A ready item's row, by its patches: landable, to review while one not submitted yet waits for your self-review.
-function patchBucket(r: RequestState, i: ItemView, ps: PatchView[], landable: boolean, ctx: RenderContext): Bucket {
-  const b = itemBucket(r, i, ctx);
-  if (b !== "ready") return b;
-  if (landable) return "landable";
-  return ps.some((p) => p.revision === undefined && reviewStatus(p, ctx.fingerprint) !== "approved") ? "to review" : b;
-}
 
-function rowClass(r: RequestState, i: ItemView, ctx: RenderContext): StateClass {
-  // Closed: ✈ handed over to someone else (moved, taken over by you), ✕ dropped by you or closed.
-  if (i.state === "taken over" || r.movedTo?.[i.id]) return "handedover";
-  if (i.state === "handed back") return "dropped";
-  if (itemSentence(r, i, ctx).cls === "closed") return "abandoned";
-  return itemBucket(r, i, ctx) === "ready" ? "ok" : itemSentence(r, i, ctx).cls;
-}
 
 function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
   const sentence = itemSentence(r, i, ctx);
@@ -665,7 +608,7 @@ function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
     fold: `item-${i.id}`,
     bucket: itemBucket(r, i, ctx),
     cls: rowClass(r, i, ctx),
-    tip: closedTip(r, i) ?? (rowClass(r, i, ctx) === "abandoned" ? "Closed without a fix" : waitTip(r, i, ctx)),
+    ...viewParts(r, ctx, `item-${i.id}`),
     // Named by the DEBUG commits it waits with, a line each as a fix's patches, the tests in its state; otherwise by its
     // tests. Tests are linked to their failures on tests.firefox.dev.
     name: named.length ? html`<span class="patchlines">${named.map((t) => html`<span class="patchline"><span class="pphab"></span><span class="pbug"></span><span class="pname" title="${t}">${t}</span><span class="end"></span></span>`)}</span>` : groupLinks(r, i),
@@ -674,7 +617,7 @@ function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
     end: i.id === ANNOTATIONS_ITEM && !jobsOf(r).item(i.id).some((j) => j.endedAt === undefined)
       ? html`${redoAnnotationsButton(r.id, requestUrl(r.id))} ${costLabel(r, i, ctx)}`
       : html`${closable(r, i, ctx) || menu ? html`<span class="onhover">${closable(r, i, ctx) ? closeButton(r, i) : null}${menu}</span>` : null}${debugLink(r, i)}${costLabel(r, i, ctx)}`,
-    state: named.length ? html`${stateText(r, i, ctx)} · for <b>${groupLinks(r, i)}</b>` : stateText(r, i, ctx),
+    state: html``,
     trust: trustLine(r, i, ctx),
     ask: askBlock(r, i, ctx, []),
     lazy: { r, ctx },
@@ -807,7 +750,7 @@ function patchParts(r: RequestState, p: PatchView, ctx: RenderContext) {
     yours,
     own,
     onLine,
-    cls: own.some((n) => actionKind(n, r) === "resubmit") ? ("resubmit" as StateClass) : phabClass(p, item ? rowClass(r, item, ctx) : landable ? "ok" : "wait", ctx),
+    cls: patchClass(r, p, ctx),
     name: html`${p.revision ? html`<a class="phab" href="${phabUrl(p.revision)}" title="D${p.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null}${
       first.id === p.id ? bugLabel(r, p, ctx) : html`<a class="bug tofile" href="#patch-${first.id}" title="Filed from ${first.title}">same bug</a>`
     }<span class="ptitle">${patchTitle(p)}</span>`,
@@ -816,25 +759,6 @@ function patchParts(r: RequestState, p: PatchView, ctx: RenderContext) {
     phab: p.revision ? html`<a class="phab" href="${phabUrl(p.revision)}" title="D${p.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null,
     title: html`${patchTitle(p)}`,
     end: html`${hoverInfo(r, p, item, ctx)}${viewLink(r, p)}`,
-    // Where its review stands, whether it can land, what you need to do about it.
-    status: [
-      // Landable first; its reviewers whenever it's on Phabricator, submitted with the rest or before them.
-      // Landable from Lando: the word is its link, Lando's icon before it, under the row's Phabricator icon.
-      landable
-        ? landoReady(r, p)
-          ? html`<a class="lando" href="${landoUrl(p.revision!)}" title="Land D${p.revision} (with those under it) in Lando" target="_blank" rel="noopener"><span class="landable">landable</span></a>`
-          : html`<span class="landable">landable</span>`
-        : null,
-      p.review ? html`${reviewText(p)}` : null,
-      // Nothing to resubmit (the planner asks once its code differs from Phabricator's): said, with when it got there.
-      p.review?.diff && p.review.status !== "published" && !r.needsUser.some((n) => n.patch === p.id && n.key.startsWith("resubmit:"))
-        ? html`<span class="sub" title="Phabricator's latest diff of it, ${formatDate(p.review.diff.created)}, has its code: nothing to resubmit">up to date on Phabricator</span>`
-        : null,
-      backoutText(r, p),
-      approvalText(r, p, ctx),
-      r.tryNeeded?.[p.id] && !r.tryNeeded[p.id].verified ? html`<span class="bad" title="Not landable yet: it was changed for ${r.tryNeeded[p.id].why}, and no green try push has carried that change since">needs a green try push</span>` : null,
-      ...yours.filter((n) => (!own.includes(n) || !onLine(n)) && actionKind(n, r) !== "file-bug").map((n) => html`<b class="you">${n.action}</b>`),
-    ].filter((x) => x !== null),
     flag: own.some(onLine) ? html`${own.filter(onLine).map((n) => html`<span class="flagitem" data-key="${n.key}"><b>${n.action}</b>${n.detail ? html` <span class="sub">${n.detail}</span>` : null}${flagCopy(r, n)}${flagControls(r, n, ctx)}</span>`)}` : null,
     rest: own.filter((n) => !onLine(n)).map((n) => renderAction(r, n, ctx)),
     under: bugBoxShown ? bugDraftBox(r, p, back, ctx) : null,
@@ -846,9 +770,6 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
   const parts = patchParts(r, p, ctx);
   const { item, landable } = parts;
   const sentence = item ? itemSentence(r, item, ctx) : undefined;
-  // Groups whose own fix was dropped because this patch fixes them too.
-  const covered = Object.values(r.items).filter((i) => i.coveredBy === p.id);
-  const fixes = item ? html`fixes <b>${groupLinks(r, item)}</b>${covered.length ? html` and <b>${join(covered.map((i) => groupLinks(r, i)), ", ")}</b>` : null}` : null;
   const landed = isLanded(r, p);
   // A "file the bug" ⚑'s buttons are the bug box's.
   // The bug box stands for the item's controls while its bug is to be filed, unless another ⚑ of it is what its sentence asks.
@@ -867,21 +788,14 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
     fold: `patch-${p.id}`,
     bucket: item ? patchBucket(r, item, [p], landable, ctx) : landable ? "landable" : undefined,
     cls: parts.cls,
-    tip: item && p.review?.status !== "abandoned" ? (closedTip(r, item) ?? (parts.cls === "wait" ? `${approvedByYou ? "You approved it; " : ""}${waitTip(r, item, ctx)}` : undefined)) : undefined,
+    ...viewParts(r, ctx, `patch-${p.id}`),
     name: parts.name,
     title: p.title,
     end: html`${parts.end}${item ? costLabel(r, item, ctx) : null}`,
     // "in the stack" says nothing a patch row in its stack's section doesn't.
     // What matters most first (where its review stands, landable, what you need to do): a long list of tests is cut off.
     // Landed, its group's state (another patch's) is left out.
-    state: html`${[
-      !item || landed ? null : item.state === "in stack" || item.state === "landed" ? null : item.state === "waiting for review" && p.review ? null : item.state === "waiting for review" && p.revision === undefined ? html`reviewed, not submitted yet` : html`${stateText(r, item, ctx)}`,
-      approvedByYou ? "approved by you" : null,
-      ...parts.status,
-      fixes,
-    ]
-      .filter((x) => x !== null)
-      .map((x, i) => (i ? html` · ${x}` : x))}`,
+    state: html``,
     trust: item ? trustLine(r, item, ctx) : null,
     flag: parts.flag,
     ask: (() => {
@@ -914,19 +828,16 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
   // review, landable, what it waits for you to do), where a row's state is.
   const line = (p: PatchView, n: number) =>
     html`<span class="patchline" id="patch-${p.id}" data-patch="${p.id}"><span class="pphab">${parts[n].phab}</span><span class="pbug" style="--span: 1">${parts[n].bug}</span><span class="pname" title="${p.title}">${parts[n].title}</span><span class="end">${parts[n].end}</span>${
-      parts[n].status.length ? html`<span class="pstate">${join(parts[n].status, " · ")}</span>` : null
+      lines[p.id].length ? patchLineState(r.id, p.id, lines[p.id], ctx.now) : null
     }${parts[n].flag ? html`<span class="rowflag">${parts[n].flag}</span>` : null}</span>`;
-  const stateLine = html`${[
-    item.state === "in stack" || item.state === "landed" || item.state === "waiting for review" ? null : html`${stateText(r, item, ctx)}`,
-    html`fixes <b>${groupLinks(r, item)}</b>${covered.length ? html` and <b>${join(covered.map((i) => groupLinks(r, i)), ", ")}</b>` : null}`,
-  ]
-    .filter((x) => x !== null)
-    .map((x, i) => (i ? html` · ${x}` : x))}`;
+  const model = rowsOf(r, ctx);
+  const lines = Object.fromEntries(ps.map((p) => [p.id, model.lines[p.id] ?? patchStatus(r, p, ctx)]));
+  const fixModel = model.rows[`fix-${item.id}`] ?? fixRowState(r, item, ps, ctx);
   const trust = trustLine(r, item, ctx);
   const controls = parts.some((x) => x.bugBoxShown) && r.needsUser.some((n) => ps.some((p) => n.patch === p.id) && actionKind(n, r) === "file-bug") && !otherFlag(r, item) ? null : sentence.controls;
   const you = parts.some((x) => x.yours.some((n) => !selfReview(n, r))) || r.needsUser.some((n) => flagItemOf(r, n) === item.id && !selfReview(n, r));
   const bucket = patchBucket(r, item, ps, landable, ctx);
-  const cls = fixClass(ps, rowClass(r, item, ctx), ctx);
+  const cls = fixModel.cls;
   // A fold per patch, its line where it is closed: opening one moves nothing above it. Its test plan, comments and
   // interdiff under its line; then the fix's line (what it fixes), a fold of its own over the fix's evidence and what the
   // factory did, opened with a patch (client.js).
@@ -938,7 +849,7 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
       fold: `fix-${item.id}/${p.id}`,
       cls,
       noIcon: n > 0,
-      tip: closedTip(r, item) ?? (cls === "wait" ? waitTip(r, item, ctx) : undefined),
+      icon: rowIcon(r.id, `fix-${item.id}`, fixModel),
       name: html`<span class="patchlines">${line(p, n)}</span>`,
       title: p.title,
       end: n === 0 ? costLabel(r, item, ctx) : null,
@@ -960,7 +871,8 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     name: html``,
     title: "",
     end: null,
-    state: stateLine,
+    state: html``,
+    stateLine: rowState(r.id, `fix-${item.id}`, fixModel, ctx.now),
     trust,
     lazy: { r, ctx },
     body: () =>
@@ -1284,27 +1196,6 @@ function depLine(r: RequestState, d: PatchView["deps"][number]): Html {
   return html`<div class="dep${met ? " met" : ""}">${d.kind === "hard" ? "⛔ hard" : "🔗 soft"}: needs ${label} (${d.reason})</div>`;
 }
 
-// Who it waits for on Phabricator, or who accepted it or asked for changes.
-// Where its revision stands, then each reviewer with its icon as on Phabricator.
-const REVIEWER_TIPS: Record<ReviewerStatus["status"], string> = {
-  accepted: "accepted",
-  "accepted-prior": "accepted a prior diff",
-  pending: "hasn't reviewed it yet",
-  required: "is a blocking reviewer and hasn't reviewed it yet",
-  blocking: "requested changes",
-  "rejected-prior": "requested changes on a prior diff",
-  resigned: "resigned",
-};
-function reviewText(p: PatchView): Html {
-  const rv = p.review!;
-  const what =
-    rv.status === "accepted"
-      ? "accepted"
-      : rv.reviewers.some((x) => x.status === "blocking")
-        ? "changes requested"
-        : (({ "needs-review": "waiting for review", draft: "submitted", published: "landed", abandoned: "abandoned" }) as Record<string, string>)[rv.status] ?? rv.status;
-  return html`${what}${rv.reviewers.length ? html`: ${join(rv.reviewers.map((x) => html`<span class="rv ${x.status}" title="${x.name} ${REVIEWER_TIPS[x.status]}">${x.name}</span>`), " ")}` : null}`;
-}
 
 // On the row's first line, shown on hover: its review effort (why, in its title), its size, and its Close.
 function hoverInfo(r: RequestState, p: PatchView, item: ItemView | undefined, ctx: RenderContext): Html | null {
@@ -1692,26 +1583,7 @@ function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | 
   return html`${regressions}${list}`;
 }
 
-// Whether you approved it in stack-viewer: said once you did, and while a submit would send it without (not approved
-// yet: from the submit step on, when it's what the factory waits for).
-function approvalText(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
-  // On Phabricator: resubmitted from its interdiff, with no approval.
-  if (isLanded(r, p) || isDropped(r, p) || !stackOfPatch(r, p.id) || p.revision !== undefined) return null;
-  const status = reviewStatus(p, ctx.fingerprint);
-  if (status === "approved") return html`<span class="approved" title="You approved it: ready to submit">ready</span>`;
-  if (!unapproved([p], ctx.fingerprint).length) return null;
-  if (status === "changed") return html`<span class="sub" title="You approved an earlier version; it's submitted once you approve this one">changed since you approved it</span>`;
-  return REQUEST_STEPS.indexOf(r.step) >= REQUEST_STEPS.indexOf("submit") ? html`<span class="sub" title="Review it and approve it: the stack is submitted once every patch is approved">needs your review</span>` : null;
-}
 
-// Its landing backed out: whether it caused it, and what it waits for.
-function backoutText(r: RequestState, p: PatchView): Html | null {
-  const b = r.backouts[p.id];
-  if (!b || p.review?.status === "published") return null;
-  const why = b.reason.split("\n")[0];
-  const state = !b.culprit ? "backed out with another patch: it can land again" : b.verified ? "backed out, its fix green on try: it can land again" : "backed out: its fix needs a green try run first";
-  return html`<span class="bad" title="${why}">${state}</span>`;
-}
 
 // A list's first two items, the rest folded under "+n more".
 function firstTwo(fold: string, items: Html[]): Html {

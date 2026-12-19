@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { FixtureStateSource } from "../server/state-source.ts";
 import { summaryParts } from "./html/summary.ts";
 import { testPlansPanel } from "./html/test-plans.ts";
+import { rowParts } from "./html/rows.ts";
 import { buildRequestModel, modelVersion } from "./model/request.ts";
 import { overviewOrder } from "./model/summary.ts";
 import type { ModelEnv } from "./model/env.ts";
@@ -57,5 +58,18 @@ describe("a stack's test plans", () => {
     const html = testPlansPanel(buildRequestModel(r, env).testPlans[0]).value;
     assert.match(html, /^<details class="tp-panel" data-fold="test-plans-[^"]+" data-view="tp:r-20261005-newtab:[^"]+">/);
     assert.match(html, /disabled title="D327083 has it">/);
+  });
+});
+
+describe("a request's rows", () => {
+  it("are each item's and patch's icon and state line, by fold", () => {
+    const { rows } = buildRequestModel(source.getRequest("r-20261013-tab-failures")!, env);
+    const spinner = rows.rows["item-i-spinner"];
+    assert.equal(spinner.cls, "run");
+    assert.equal(spinner.tip, "The factory is working on it");
+    assert.deepEqual(spinner.state.map((s) => s.t), ["status"]);
+    const parts = rowParts("r-20261013-tab-failures", rows, Date.parse("2026-10-15T09:00:00Z"));
+    assert.equal(parts["st:r-20261013-tab-failures:item-i-spinner"].value, '<span class="st run" title="The factory is working on it" data-view="st:r-20261013-tab-failures:item-i-spinner"></span>');
+    assert.match(parts["state:r-20261013-tab-failures:item-i-spinner"].value, /^<span class="state" data-view="[^"]+"><span class="working">investigating · <span data-since="[^"]+">6 h<\/span><\/span><\/span>$/);
   });
 });
