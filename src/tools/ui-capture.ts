@@ -120,7 +120,7 @@ function serve(args: string[]): void {
 // ---------------------------------------------------------------------------------------------------------------
 // WebDriver BiDi
 
-class Bidi {
+export class Bidi {
   private ws: WebSocket;
   private next = 1;
   private waiting = new Map<
@@ -179,7 +179,7 @@ class Bidi {
   }
 }
 
-async function startFirefox(): Promise<{
+export async function startFirefox(): Promise<{
   proc: ChildProcess;
   profile: string;
   url: string;
@@ -759,7 +759,15 @@ function comparable(dom: string): string {
     .split("\n")
     .filter((l) => !/^\s*<script[ >]/.test(l))
     .join("\n")
-    .replace(/ data-(view|legacy)="[^"]*"/g, "");
+    .replace(/ data-(view|legacy)="[^"]*"/g, "")
+    // A closed fold's placeholder: the server's fragment it was filled from, before the page rendered folds itself.
+    .replace(/(<div class="lazy") data-src="[^"]*"/g, "$1")
+    // A try push's jobs, as the old client.js marked them loaded.
+    .replace(/(<div class="ptasks") data-loaded="1"/g, "$1")
+    // An agent's conversation as the old client.js kept its text, to tell a change.
+    .replace(/(<div class="activity") data-text="(?:[^"\\]|\\.)*"/g, "$1")
+    // The server's port, in a link to the profiler (where the profile is), from another port than the other run's.
+    .replace(/(localhost|127\.0\.0\.1)%3A\d{2,5}(?!\d)/g, "$1%3APORT");
 }
 
 // A line diff: the common start and end set aside, then an LCS on what's left (or, too big for one, the start of
