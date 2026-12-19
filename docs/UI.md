@@ -86,15 +86,25 @@ and the pages their links open (stack review, patch and push views, an item's fi
   `patchStatus`…).
 - **The test plans panel** (`model/test-plans.ts`, `html/test-plans.ts`): one part, morphed: it no longer jumps,
   and its scroll save/restore is gone. Its contents are no longer a lazy fold.
+- **Row bodies and try pushes** (`model/bodies.ts`, `model/pushes.ts`; `html/bodies.ts`, `html/pushes.ts`,
+  `html/push-rows.ts`, `html/row.ts`, with `controls.ts`, `diff.ts`, `failure.ts` moved out of the server): an item's,
+  a patch's and a fix's body (failures, jobs, why, talk, review threads, test plan), an item's ended jobs, the
+  request's Tasks, a push's row (state, approve form, ⚑ hold) and body (tasks, decisions, regressions, since), the
+  finished and declined pushes. Opening one of these folds renders it in the browser from the model
+  (`factoryView.fold`, asked by client.js's `foldOpened` before it fetches a fragment); its heavy parts come from
+  `GET /api/requests/<id>/patches/<patch>/extras` (interdiffs, findings) and `…/pushes/<push>/extras` (since diffs,
+  the push's analysis), read once per version. The server renders the same folds with the same renderers.
 
 ### Left
 
 Everything else is still rendered by `src/server/pages/*.ts` and refreshed by client.js's fragments (morphed in):
 the strip, "On try now", the overview's list itself (sections, their order and counts: the order is in
 `/api/requests` already), a row's name, buttons (`.end`, ⋯ menus), ⚑s and questions (`.rowflag`, `.ask-you`,
-`actions.ts`), trust line, bug box (`.under`) and body (lazy folds, `/fragments/requests/<id>/folds/<fold>`), the
-request's body sections (landed, closed, findings, notes, recovery plans), push rows and their jobs, job lines and
-agent activity, the feedback pages. Then: the page shell itself rendered in the browser (today the server renders
+`actions.ts`), trust line, bug box (`.under`), the request's body sections (stacks and their panels, landed, closed
+items, findings, notes, recovery plans), a push's task list endpoint (still HTML), agent activity, the feedback
+pages. Row bodies render from the model only when their fold opens: an open fold's body is not yet a part (a model
+change reaches it through the fragment refresh). The model of the biggest request is ~1.5 MB, fetched whole on
+each change. Then: the page shell itself rendered in the browser (today the server renders
 the migrated parts too, with the same renderers, for the first paint), the fragment endpoints and the remaining
 save/restore code of client.js removed (`reopenFolds`, `keepTyping`, `typedFields`…, needed only while fragments are
 replaced), heavy parts (diffs, reports, logs, activity) at JSON endpoints, and the CLI (`src/cli/ui.ts`).
@@ -123,4 +133,8 @@ replaced), heavy parts (diffs, reports, logs, activity) at JSON endpoints, and t
   client.js re-applies what it sets (test plans' Send count, sent buttons).
 - **Comparing**: captures differ from the baseline by the module `<script>` line and `data-view`/`data-legacy`
   attributes (normalize them away), by the test plans panel's contents when closed (no longer lazy), and by diff
-  stats that a cold server reads after its first render.
+  stats that a cold server reads after its first render; ports in encoded URLs (`localhost%3A43xx`) differ too.
+  The baseline leaves some opened folds of the biggest requests unloaded (`class="lazy"` placeholders): the page
+  now renders them, so those captures differ by their contents only.
+- **Lazy folds** keep their placeholder (`<div class="lazy" data-src="…/folds/<fold>">`, `lazyBox`); in the
+  browser `factoryView.fold(src)` renders a row fold, or returns undefined for one the server still renders.
