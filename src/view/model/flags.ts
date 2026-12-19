@@ -3,7 +3,7 @@
 import type { BugDraft, ItemView, JobView, NeedsUser, PatchView, PlannedCommand, PushView, RequestState, ReviewPatchReport, StackView } from "../../types.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";
 import { canDismiss, canRetry, disowned, reviewLimitFlag, unreachable } from "../../state/flags.ts";
-import { actionKind, bugDraftData, COMMAND_LABELS, enterBugUrl, groupLabel, isDropped, isLanded, jobLabel, jobNoun, jobsOf, metaBugUrl, plural, pushName, refusedOf, stackOfPatch, submitChecks, type ActionKind } from "./common.ts";
+import { actionKind, bugDraftData, COMMAND_LABELS, enterBugUrl, groupLabel, isDropped, isLanded, jobLabel, jobNoun, jobsOf, metaBugUrl, scoped, plural, pushName, refusedOf, stackOfPatch, submitChecks, type ActionKind } from "./common.ts";
 import { approveOf, type Approve } from "./pushes.ts";
 import type { ModelEnv } from "./env.ts";
 import { DONE, itemStatus, retryable } from "./progress.ts";
@@ -323,7 +323,7 @@ export function mozPhabReorgCommand(r: RequestState, stack: StackView, mozPhab =
 // moz-phab switches to the stack's branch in its worktree: not while the factory rebuilds that branch there (a
 // cherry-pick in progress, its conflict being resolved): the commits it would submit are about to change.
 function rebuilding(r: RequestState, stack: StackView): string | undefined {
-  const job = Object.values(r.jobs).find((j) => j.endedAt === undefined && j.cwd === stack.worktree && (/^stack\.ts (rewrite|assemble)$/.test(j.name) || j.name === "resolve-conflict"));
+  const job = scoped(r, "running", () => Object.values(r.jobs).filter((j) => j.endedAt === undefined)).find((j) => j.cwd === stack.worktree && (/^stack\.ts (rewrite|assemble)$/.test(j.name) || j.name === "resolve-conflict"));
   if (!job) return undefined;
   return job.name === "resolve-conflict" ? "Wait: the factory is rebuilding the stack, and resolving a conflict in it" : "Wait: the factory is rebuilding the stack";
 }
@@ -622,7 +622,7 @@ export function requestActions(r: RequestState, env: ModelEnv): RequestActions {
 
 // The last check of Phabricator failed: what it shows may be newer than this page.
 function phabRefused(r: RequestState): PhabRefused | undefined {
-  const polls = Object.values(r.jobs).filter((j) => j.name === "phab.ts poll");
+  const polls = jobsOf(r).all.filter((j) => j.name === "phab.ts poll");
   if (polls.some((j) => j.endedAt === undefined)) return undefined;
   const last = polls.sort((a, b) => a.endedAt!.localeCompare(b.endedAt!)).at(-1);
   if (!last || last.exitCode === 0 || !last.error) return undefined;

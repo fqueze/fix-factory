@@ -16,6 +16,7 @@ import { pushTasksHtml } from "./tasks.ts";
 import { feedbackHeader, feedbackMain } from "./feedback.ts";
 import { escapeHtml } from "./html.ts";
 import type { ViewEnv } from "./env.ts";
+import { applyJsonDiff, type JsonEdit } from "./json-diff.ts";
 import type { RequestModel } from "../model/request.ts";
 import type { Overview, RequestSummary } from "../model/summary.ts";
 import type { OnTry, Strip } from "../model/overview.ts";
@@ -377,18 +378,38 @@ function loadTasks(id: string, push: string): void {
 
 const overviewPage = location.pathname !== "/feedback";
 
-let changes: ReturnType<typeof setTimeout> | undefined;
+let changes: { again: boolean } | undefined;
 document.addEventListener("factory:changed", () => {
   if (!overviewPage) return;
-  // Changes come in bursts: the overview once a second at most.
-  changes ??= setTimeout(() => {
-    changes = undefined;
+  // Changes come in bursts: the overview at once, then once a second at most.
+  if (changes) {
+    changes.again = true;
+    return;
+  }
+  const tick = () => {
+    changes = { again: false };
     oneAtATime("overview", fetchOverview);
-  }, 1000);
+    setTimeout(() => (changes!.again ? tick() : (changes = undefined)), 1000);
+  };
+  tick();
 });
+// A model's new version, with what changed since the one before (from): applied to the model held at that version, and
+// to the request's line in the overview; fetched again when the page holds another.
 document.addEventListener("factory:model", (e) => {
-  const { request, version } = (e as CustomEvent<{ request: string; version: string }>).detail;
-  if (models.has(request) && models.get(request)!.version !== version) changedModel(request);
+  const { request, version, from, diff } = (e as CustomEvent<{ request: string; version: string; from?: string; diff?: JsonEdit[] }>).detail;
+  const line = overview?.requests[request];
+  if (line && line.version !== version && line.version === from && diff) {
+    line.summary = applyJsonDiff(line.summary, diff.filter(([path]) => path[0] === "summary").map(([path, ...v]) => [path.slice(1), ...v] as JsonEdit));
+    line.version = version;
+    schedule();
+  }
+  const m = models.get(request);
+  if (!m || m.version === version) return;
+  if (m.version === from && diff) {
+    m.model = applyJsonDiff(m.model, diff);
+    m.version = version;
+    schedule();
+  } else changedModel(request);
 });
 // After a reconnection: what was missed.
 document.addEventListener("factory:resync", () => overviewPage && oneAtATime("overview", fetchOverview));

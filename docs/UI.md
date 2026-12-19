@@ -81,8 +81,11 @@ and the pages their links open (stack review, patch and push views, an item's fi
   parts.
 - **The page** (`html/page.ts`): fetches the overview and the models of the requests you opened (a closed request's
   body isn't rendered: a strip link to one of its rows renders it first), renders them, and morphs the result into
-  the page (`html/morph.ts`). On a `changed` event it fetches the overview again (once a second at most), on a
-  `model` event the request's model. A closed fold's contents aren't rendered (`<div class="lazy">`): opening it
+  the page (`html/morph.ts`). On a `changed` event it fetches the overview again (at once, then once a second at
+  most); a `model` event's diff applies to the model it holds at that event's `from` version, and to the request's
+  line in the overview (its `summary` edits), with no fetch; a model held at another version is fetched again. The
+  server folds each event appended on from where it was (`folder`, `fold.ts`) and sends the `model` event as soon as
+  it's folded: tens of milliseconds from an event written to the page told, on the biggest request. A closed fold's contents aren't rendered (`<div class="lazy">`): opening it
   renders them alone into that placeholder, with what they read (extras, an agent's conversation, a push's jobs)
   fetched first (`data-loading` meanwhile), each rendered alone into its place once it arrives. Closing a fold renders
   nothing. `client.js` keeps what you opened (the

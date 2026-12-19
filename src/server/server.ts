@@ -38,6 +38,7 @@ import { buildRequestModel, modelVersion, type RequestModel } from "../view/mode
 import { patchExtras } from "../view/model/bodies.ts";
 import { pushExtras } from "../view/model/pushes.ts";
 import { overviewOrder } from "../view/model/summary.ts";
+import { jsonDiff } from "../view/html/json-diff.ts";
 
 export interface ServerOptions {
   config: Pick<FactoryConfig, "port" | "profilerOrigin" | "profilerPort" | "stackViewerCommand" | "mozPhabCommand" | "mdViewerCommand" | "diffViewerCommand" | "stateDir" | "maxAgents" | "maxWorktrees" | "maxBuilds" | "allowedHosts" | "bugzillaEmail" | "worktreesDir" | "firefoxRepo"> & Partial<Pick<FactoryConfig, "baseRef" | "claudeCommand">>;
@@ -174,7 +175,8 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     }
   };
   // A request's model, kept for its folded state: built again once it changed. Its version goes to the pages (a model
-  // event) when it differs from the one they were last told, a fraction of a second after a burst of changes.
+  // event) as soon as the change is folded, with what changed since the version they were last told (a diff they apply
+  // to the model they hold, or to the request's line in the overview).
   const models = new WeakMap<RequestState, { model: RequestModel; version: string }>();
   function modelOf(r: RequestState): { model: RequestModel; version: string } {
     let m = models.get(r);
@@ -184,22 +186,26 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     }
     return m;
   }
-  const told = new Map<string, string>();
-  const modelTimers = new Map<string, NodeJS.Timeout>();
+  const told = new Map<string, { model: RequestModel; version: string }>();
+  // Changes folded in the same turn of the event loop (several requests' lines read at once) make one model each.
+  const toTell = new Set<string>();
   function tellModel(id: string): void {
-    if (modelTimers.has(id) || !sseClients.size) return;
-    modelTimers.set(
-      id,
-      setTimeout(() => {
-        modelTimers.delete(id);
-        const r = opts.state.getRequest(id);
-        if (!r) return;
-        const { version } = modelOf(r);
-        if (told.get(id) === version) return;
-        told.set(id, version);
-        broadcast(`event: model\ndata: ${JSON.stringify({ request: id, version })}\n\n`);
-      }, 300),
-    );
+    if (!sseClients.size) return;
+    if (!toTell.size) setImmediate(tellModels);
+    toTell.add(id);
+  }
+  function tellModels(): void {
+    for (const id of toTell) {
+      const r = opts.state.getRequest(id);
+      if (!r) continue;
+      const now = modelOf(r);
+      const before = told.get(id);
+      if (before?.version === now.version) continue;
+      told.set(id, now);
+      const diff = before ? { from: before.version, diff: jsonDiff(before.model, now.model) } : {};
+      broadcast(`event: model\ndata: ${JSON.stringify({ request: id, version: now.version, ...diff })}\n\n`);
+    }
+    toTell.clear();
   }
   const unsubscribe = opts.state.subscribe((id) => {
     broadcast(`event: changed\ndata: ${JSON.stringify(id)}\n\n`);
@@ -230,7 +236,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     close(callback?: (err?: Error) => void) {
       unsubscribe();
       clearInterval(heartbeat);
-      for (const t of modelTimers.values()) clearTimeout(t);
+      toTell.clear();
       for (const res of sseClients) {
         res.end();
       }

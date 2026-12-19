@@ -4,7 +4,7 @@ import { existsSync, statSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { appendCommand, commandsPath, loadCursor, pageKeyOf, readCommands, type CommandInput } from "../state/commands.ts";
 import { listRequests, readEventsFrom, tailEvents } from "../state/events.ts";
-import { foldEvents } from "../state/fold.ts";
+import { folder } from "../state/fold.ts";
 import { checkId, readJsonLinesFrom } from "../state/jsonl.ts";
 import { planningPassPath, readPlanningPass, type PlanningPass } from "../state/planning-pass.ts";
 import type { Event, RequestId, RequestState } from "../types.ts";
@@ -12,14 +12,14 @@ import type { CommandSink, StateSource } from "./state-source.ts";
 
 interface Tracked {
   events: Event[];
-  // Undefined until the first complete event: foldEvents needs one.
+  // The fold, going on with each line appended: undefined until the first event.
+  fold?: ReturnType<typeof folder>;
   state?: RequestState;
   stop: () => void;
 }
 
-// Each change re-folds the request from scratch: folding 10,000 events takes a few
-// milliseconds (see state-dir.test.ts), and fold.ts stays the only place that knows
-// how events combine.
+// Each change folds only the events appended since (folder, fold.ts): folding a big request from scratch took over a
+// hundred milliseconds at each event. A rewritten file is folded again from its start.
 export class StateDirSource implements StateSource {
   readonly stateDir: string;
   private readonly pollMs: number;
@@ -27,6 +27,7 @@ export class StateDirSource implements StateSource {
   private readonly listeners = new Set<(id: RequestId) => void>();
   private timer?: NodeJS.Timeout;
   private watcher?: FSWatcher;
+  private planningWatcher?: FSWatcher;
 
   constructor(stateDir: string, opts: { pollMs?: number } = {}) {
     this.stateDir = stateDir;
@@ -45,12 +46,20 @@ export class StateDirSource implements StateSource {
     }, this.pollMs);
     this.readPlanning();
     this.ensureWatcher();
+    // A new planning pass shows at once, not at the next poll.
+    try {
+      this.planningWatcher = watch(this.stateDir, (_type, name) => name === "planning.json" && this.readPlanning());
+      this.planningWatcher.on("error", () => this.planningWatcher?.close());
+    } catch {
+      // The poll reads it.
+    }
   }
 
   close(): void {
     clearInterval(this.timer);
     this.watcher?.close();
     this.watcher = undefined;
+    this.planningWatcher?.close();
     for (const r of this.requests.values()) {
       r.stop();
     }
@@ -77,13 +86,13 @@ export class StateDirSource implements StateSource {
     const path = planningPassPath(this.stateDir);
     const mtime = existsSync(path) ? statSync(path).mtimeMs : 0;
     if (mtime === this.passMtime) return;
-    this.passMtime = mtime;
     let pass: PlanningPass | undefined;
     try {
       pass = readPlanningPass(this.stateDir);
     } catch {
-      return; // replaced as it was read: the next poll reads it
+      return; // being written: read once it's whole
     }
+    this.passMtime = mtime;
     const sign = (p: PlanningPass | undefined, r: RequestState) =>
       `${p !== undefined && r.updatedAt <= p.seenAt} ${(p?.held ?? []).filter((h) => h.request === r.id).map((h) => `${h.item} ${h.why}`).join()}`;
     const before = this.pass;
@@ -140,28 +149,31 @@ export class StateDirSource implements StateSource {
     const { events, offset } = readEventsFrom(this.stateDir, id, 0);
     const tracked: Tracked = { events, stop: () => {} };
     this.requests.set(id, tracked);
-    this.refold(id, tracked);
+    this.fold(id, tracked, events);
     tracked.stop = tailEvents(
       this.stateDir,
       id,
       offset,
       (more) => {
         tracked.events.push(...more);
-        this.refold(id, tracked);
+        this.fold(id, tracked, more);
       },
       {
         pollMs: this.pollMs,
         onRewrite: (all) => {
           tracked.events = all;
-          this.refold(id, tracked);
+          tracked.fold = undefined;
+          this.fold(id, tracked, all);
         },
       },
     );
   }
 
-  private refold(id: RequestId, tracked: Tracked): void {
-    if (tracked.events.length === 0) return;
-    tracked.state = foldEvents(tracked.events);
+  private fold(id: RequestId, tracked: Tracked, more: Event[]): void {
+    if (more.length === 0) return;
+    tracked.fold ??= folder(more[0]);
+    tracked.fold.apply(more);
+    tracked.state = tracked.fold.state();
     this.notify(id);
   }
 

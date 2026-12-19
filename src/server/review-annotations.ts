@@ -9,7 +9,7 @@ import { patchFindings } from "../state/findings.ts";
 import { isAnswered } from "../state/landing.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
-import { descriptionLeftOut, hasBug } from "../view/model/common.ts";
+import { descriptionLeftOut, hasBug, scoped } from "../view/model/common.ts";
 import { bugUrl, phabUrl } from "../view/html/links.ts";
 import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "../view/html/remarkup.ts";
 
@@ -111,7 +111,8 @@ function responded(p: PatchView, id: string): ReviewResponse["response"] | undef
 // The answer to comments you sent together: what the run they started said (its summary answers each point), once it
 // ended; or where that run is.
 export function answerTo(r: RequestState, key: string): { state: "none" | "running" | "failed"; error?: string } | { state: "answered"; text: string; at?: string } {
-  const job = Object.values(r.jobs).findLast((j) => j.purpose?.key === key);
+  // The last job of each key, found in one pass over the jobs per render: a page asks for each comment's.
+  const job = scoped(r, "answers", () => new Map(Object.values(r.jobs).flatMap((j) => (j.purpose?.key === undefined ? [] : [[j.purpose.key, j] as const])))).get(key);
   if (!job) return { state: "none" };
   if (job.endedAt === undefined) return { state: "running" };
   const text = job.said ?? job.outcome;

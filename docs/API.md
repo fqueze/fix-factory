@@ -92,7 +92,10 @@ Errors: 403 cross-origin, 400 malformed body, 502 Bugzilla failed.
 `text/event-stream`, `retry: 2000`. Events:
 - `hello`: the server's boot id (JSON string); a page that saw another reloads.
 - `changed`: a request's id (JSON string) whose events changed.
-- `model`: `{"request": id, "version": v}`: that request's model is now at version `v`.
+- `model`: `{"request": id, "version": v, "from": u, "diff": edits}`: that request's model is now at version `v`, sent
+  as soon as the change is folded; `diff` (`JsonEdit[]`, `src/view/html/json-diff.ts`: `[path, value]` sets, `[path]`
+  deletes) makes the model at version `u` (the one this event stream was told before) the new one. Without `from`
+  and `diff` the first time a request's model is told.
 - `ping`: every 30 s, empty.
 
 ## Job files

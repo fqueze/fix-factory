@@ -622,17 +622,18 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
 // above assigns event objects and arrays directly), and drops undefined optional
 // fields, which would otherwise make deepEqual comparisons and JSON round trips disagree.
 function stripUndefined<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.map(stripUndefined) as T;
-  }
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v !== undefined) out[k] = stripUndefined(v);
-    }
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = stripUndefined(value[i]);
     return out as T;
   }
-  return value;
+  const out: Record<string, unknown> = {};
+  for (const k in value) {
+    const v = (value as Record<string, unknown>)[k];
+    if (v !== undefined) out[k] = typeof v === "object" ? stripUndefined(v) : v;
+  }
+  return out as T;
 }
 
 // The id of a comment from before comment ids: the same for every fold of the same event.

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createFactoryServer } from "./server.ts";
+import { applyJsonDiff, type JsonEdit } from "../view/html/json-diff.ts";
 import { activityHtml } from "../view/html/activity.ts";
 import { pushTasksHtml } from "../view/html/tasks.ts";
 import { taskSetPath } from "../cli/task-set.ts";
@@ -182,6 +183,39 @@ describe("GET /events", () => {
     }
     assert.match(text, /event: changed\ndata: "r-20261005-newtab"\n\n/);
     assert.equal(server.sseClientCount(), 1);
+    controller.abort();
+    while (server.sseClientCount() > 0) {
+      await new Promise((done) => setTimeout(done, 5));
+    }
+  });
+
+  it("sends a request's model's new version as soon as it changed, with its diff from the version told before", async () => {
+    const controller = new AbortController();
+    const r = await fetch(`${base}/events`, { signal: controller.signal });
+    const reader = r.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const nextModel = async () => {
+      let m;
+      while (!(m = /event: model\ndata: (.*)\n\n/.exec(text))) text += decoder.decode((await reader.read()).value);
+      text = text.slice(m.index + m[0].length);
+      return JSON.parse(m[1]) as { request: string; version: string; from?: string; diff?: JsonEdit[] };
+    };
+    const id = "r-20261005-newtab";
+    const original = state.getRequest(id)!;
+    state.set({ ...original, title: "before" });
+    const first = await nextModel();
+    const before = (await (await fetch(`${base}/api/requests/${id}/model`)).json()) as { version: string; model: unknown };
+    assert.equal(before.version, first.version);
+    const t0 = performance.now();
+    state.set({ ...original, title: "after" });
+    const second = await nextModel();
+    assert.ok(performance.now() - t0 < 100, "no debounce");
+    const after = (await (await fetch(`${base}/api/requests/${id}/model`)).json()) as { version: string; model: unknown };
+    assert.equal(second.from, first.version);
+    assert.equal(second.version, after.version);
+    assert.deepEqual(applyJsonDiff(before.model, second.diff!), after.model);
+    state.set(original);
     controller.abort();
     while (server.sseClientCount() > 0) {
       await new Promise((done) => setTimeout(done, 5));

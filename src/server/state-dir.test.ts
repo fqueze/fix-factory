@@ -164,7 +164,7 @@ describe("StateDirSource", () => {
     assert.equal(s.listRequests().length, 1);
   });
 
-  it("re-folds a request with 10,000 events quickly", () => {
+  it("folds an event appended to a request of 10,000 events on from where it was, as a fold from scratch would", async () => {
     const events: Event[] = [{ ...created("r-big"), v: 1, t: "2026-10-15T09:00:00Z" } as Event];
     for (let i = 0; events.length < 10_000; i++) {
       const t = new Date(Date.parse("2026-10-15T09:00:00Z") + i * 1000).toISOString();
@@ -178,19 +178,15 @@ describe("StateDirSource", () => {
     }
     mkdirSync(join(stateDir, "requests", "r-big"), { recursive: true });
     appendFileSync(eventsPath(stateDir, "r-big"), events.map((e) => JSON.stringify(e) + "\n").join(""));
-    const t0 = performance.now();
     const s = start();
-    const loadMs = performance.now() - t0;
-    assert.equal(s.getEvents("r-big").length, events.length);
-    const t1 = performance.now();
-    const runs = 20;
-    for (let i = 0; i < runs; i++) {
-      foldEvents(events);
-    }
-    const foldMs = (performance.now() - t1) / runs;
-    process.stderr.write(`# ${events.length} events: read and fold on start ${loadMs.toFixed(1)} ms, re-fold ${foldMs.toFixed(1)} ms\n`);
-    // Generous bound; each change re-folds on the server's event loop, blocking page requests meanwhile.
-    assert.ok(foldMs < 200, `re-fold took ${foldMs} ms`);
+    const more = { v: 1, t: "2026-10-16T09:00:00Z", request: "r-big", type: "item-state", item: "i3", state: "fixed", detail: "done" } as Event;
+    const changed = nextChange(s);
+    const t0 = performance.now();
+    appendFileSync(eventsPath(stateDir, "r-big"), JSON.stringify(more) + "\n");
+    assert.equal(await changed, "r-big");
+    const ms = performance.now() - t0;
+    process.stderr.write(`# ${events.length} events: one more folded in ${ms.toFixed(1)} ms\n`);
+    assert.deepEqual(s.getRequest("r-big"), foldEvents([...events, more]));
   });
 });
 
