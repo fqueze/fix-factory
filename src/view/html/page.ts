@@ -12,9 +12,8 @@ import { headerHtml, mainHtml, stripHtml } from "./overview.ts";
 import { needsExtras } from "./bodies.ts";
 import { lazyBox } from "./controls.ts";
 import { activityHtml } from "./activity.ts";
-import { pushTasksHtml } from "./tasks.ts";
+import { openTasksHtml } from "./tasks.ts";
 import { feedbackHeader, feedbackMain } from "./feedback.ts";
-import { escapeHtml } from "./html.ts";
 import type { ViewEnv } from "./env.ts";
 import { applyJsonDiff, type JsonEdit } from "./json-diff.ts";
 import type { RequestModel } from "../model/request.ts";
@@ -254,22 +253,12 @@ function requestEnv(id: string, m: RequestModel): RequestEnv {
       if (a === undefined) loadActivity(id, job);
       return a ? activityOf(id, job) : undefined;
     },
-    tasks: (push) => {
-      if (!opened(id, `push-${push}`)) return undefined;
-      const t = tasks.get(`${id} ${push}`);
-      if (t === undefined) loadTasks(id, push);
-      return t === null ? undefined : tasksOf(id, push);
-    },
+    tasks: (push) => (opened(id, `push-${push}`) ? openTasksHtml(tasks.get(`${id} ${push}`), () => loadTasks(id, push)) : undefined),
   };
 }
 
 function activityOf(id: string, job: string): Html {
   return activityHtml(id, job, activities.get(`${id} ${job}`)!.model, Date.now());
-}
-
-function tasksOf(id: string, push: string): Html {
-  const t = tasks.get(`${id} ${push}`)!;
-  return typeof t === "string" ? raw(escapeHtml(`Couldn't load the jobs (${t}): reopen to try again.`)) : pushTasksHtml(t);
 }
 
 // Rendering a fold on its own
@@ -333,7 +322,7 @@ function showActivity(id: string, job: string): void {
 function showTasks(id: string, push: string): void {
   for (const d of foldsOf(id, `push-${push}`)) {
     const live = d.querySelector(".ptasks");
-    if (live && (d as HTMLDetailsElement).open) shown(id, live, () => html`<div class="ptasks">${tasksOf(id, push)}</div>`, (text) => morph(live, fragment(text).firstElementChild!, keep));
+    if (live && (d as HTMLDetailsElement).open) shown(id, live, () => html`<div class="ptasks">${openTasksHtml(tasks.get(`${id} ${push}`), () => undefined)}</div>`, (text) => morph(live, fragment(text).firstElementChild!, keep));
   }
 }
 

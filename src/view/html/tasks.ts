@@ -25,3 +25,11 @@ export function pushTasksHtml(t: PushTasks): Html {
 <details class="fold"><summary>Its command and try_task_config.json</summary><pre class="mono command">${t.command}</pre>
 <pre class="mono ttc" title="The try_task_config.json it would push">${t.config}</pre></details>`;
 }
+
+// An open push's jobs as its row shows them (t: what the page holds for it): read (load) the first time, nothing until
+// they arrive, why they couldn't be read once that failed.
+export function openTasksHtml(t: PushTasks | string | null | undefined, load: () => void): Html | undefined {
+  if (t === undefined) load();
+  if (t === undefined || t === null) return undefined;
+  return typeof t === "string" ? html`Couldn't load the jobs (${t}): reopen to try again.` : pushTasksHtml(t);
+}

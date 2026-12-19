@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { TryJob } from "../cli/task-set.ts";
 import type { DryRunResult } from "../cli/try.ts";
 import { buildPushTasks, parseLabel, platformName, rowsOf } from "./model/tasks.ts";
-import { pushTasksHtml } from "./html/tasks.ts";
+import { openTasksHtml, pushTasksHtml } from "./html/tasks.ts";
 
 // As page.ts renders them.
 const pushTasks = (...a: Parameters<typeof buildPushTasks>) => pushTasksHtml(buildPushTasks(...a));
@@ -84,4 +84,19 @@ describe("pushTasks", () => {
 it("a push's folders show, from mach try's test paths", () => {
   const h = pushTasks({ command: ["./mach", "try"], taskCount: 1, tasks: [], commits: [], warnings: [], tryTaskConfig: { env: { MOZHARNESS_TEST_PATHS: JSON.stringify({ "mochitest-chrome": ["layout/xul/test", "toolkit/content/tests/chrome"], "mochitest-browser-chrome": ["layout/xul/test"] }) } } } as never).value;
   assert.match(h, /<div class="pfolders"><b>2 folders<\/b>: <span class="mono">layout\/xul\/test<\/span>, <span class="mono">toolkit\/content\/tests\/chrome<\/span><\/div>/);
+});
+
+describe("an open push's jobs on the page", () => {
+  it("reads them the first time, shows nothing while they're on their way, then them or why they couldn't be read", () => {
+    let loads = 0;
+    const load = () => loads++;
+    // The first render of an opened push, before the page asked for its jobs: it asks, and renders the row meanwhile.
+    assert.equal(openTasksHtml(undefined, load), undefined);
+    assert.equal(openTasksHtml(null, load), undefined);
+    assert.equal(loads, 1);
+    const t = buildPushTasks({ command: ["./mach", "try", "fuzzy"], taskCount: 1, tasks: ["test-a"], tryTaskConfig: {}, commits: [], warnings: [] }, []);
+    assert.match(openTasksHtml(t, load)!.value, /title="test-a"/);
+    assert.equal(openTasksHtml("Not Found", load)!.value, "Couldn't load the jobs (Not Found): reopen to try again.");
+    assert.equal(loads, 1);
+  });
 });

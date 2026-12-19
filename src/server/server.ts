@@ -664,7 +664,10 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       return send(res, 200, "application/json", JSON.stringify({ profilerOrigin: profilerOrigin(req), order: overviewOrder(all), requests, strip: buildStrip(all, modelEnv()), onTry: onTry(all, landoUrl) }));
     }
     if ((m = path.match(/^\/api\/requests\/([^/]+)\/model$/))) {
-      const { model, version } = modelOf(getRequest(decodeURIComponent(m[1])));
+      const r = getRequest(decodeURIComponent(m[1]));
+      const { model, version } = modelOf(r);
+      // Its made pushes' runs, read now from Treeherder: in hand once you open one to see its jobs.
+      for (const p of Object.values(r.pushes)) if (p.rev && model.pushes[p.id]?.tasks) void runsOf(p);
       return send(res, 200, "application/json", JSON.stringify({ version, profilerOrigin: profilerOrigin(req), model }));
     }
     // What a patch's row reads when it opens: its interdiffs, its critical review's findings.
