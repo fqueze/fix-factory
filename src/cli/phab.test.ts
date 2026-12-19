@@ -114,6 +114,20 @@ test("poll: reviewers, inline comments, suggested edits, replies", async () => {
   assert.ok(d329684.comments.every((c) => c.suggestion === undefined && !c.done));
 });
 
+test("poll: the calls after the search are made at once, with the same result", async () => {
+  const recorded = recordedConduit();
+  let inFlight = 0;
+  let most = 0;
+  const slow: Conduit = async (method, params) => {
+    most = Math.max(most, ++inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+    return recorded(method, params);
+  };
+  assert.deepEqual(await poll([333041, 329684], slow), await poll([333041, 329684], recordedConduit()));
+  assert.ok(most >= 3, `at most ${most} at once`);
+});
+
 test("poll: unknown revision", async () => {
   const conduit: Conduit = async () => ({ data: [], cursor: { after: null } });
   await assert.rejects(poll([1], conduit), /not found: D1/);

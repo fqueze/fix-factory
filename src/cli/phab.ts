@@ -198,16 +198,13 @@ async function names(conduit: Conduit, phids: string[]): Promise<Map<string, str
   }
   const users = phids.filter((p) => p.startsWith("PHID-USER-"));
   const projects = phids.filter((p) => p.startsWith("PHID-PROJ-"));
-  if (users.length) {
-    for (const u of await searchAll(conduit, "user.search", { constraints: { phids: users } })) {
-      map.set(u.phid, u.fields.username);
-    }
-  }
-  if (projects.length) {
-    for (const p of await searchAll(conduit, "project.search", { constraints: { phids: projects } })) {
-      map.set(p.phid, "#" + (p.fields.slug ?? p.fields.name));
-    }
-  }
+  // Both at once.
+  const [us, ps] = await Promise.all([
+    users.length ? searchAll(conduit, "user.search", { constraints: { phids: users } }) : [],
+    projects.length ? searchAll(conduit, "project.search", { constraints: { phids: projects } }) : [],
+  ]);
+  for (const u of us) map.set(u.phid, u.fields.username);
+  for (const p of ps) map.set(p.phid, "#" + (p.fields.slug ?? p.fields.name));
   return map;
 }
 
@@ -264,31 +261,37 @@ export async function poll(revisions: number[], conduit: Conduit = makeConduit()
 
 async function pollChanged(revisions: number[], revs: any[], all: any[], conduit: Conduit): Promise<PollResult[]> {
   const byId = new Map(revs.map((r) => [r.id as number, r]));
-
-  // Its place in its stack, as Phabricator has it.
+  // The calls after the search, at once where one doesn't need another's answer: one after the other, a poll took
+  // seconds.
   const parentOf = new Map<string, string>();
-  for (const e of await searchAll(conduit, "edge.search", { sourcePHIDs: revs.map((r) => r.phid), types: ["revision.parent"] })) parentOf.set(e.sourcePHID, e.destinationPHID);
   const idOfRev = new Map<string, number>(all.map((r) => [r.phid as string, r.id as number]));
-  // A parent this poll doesn't read (one that landed days ago, say): its id from Phabricator.
-  const unknown = [...new Set(parentOf.values())].filter((phid) => !idOfRev.has(phid));
-  if (unknown.length) for (const r of await searchAll(conduit, "differential.revision.search", { constraints: { phids: unknown } })) idOfRev.set(r.phid, r.id);
-
+  const stack = async () => {
+    // Its place in its stack, as Phabricator has it.
+    for (const e of await searchAll(conduit, "edge.search", { sourcePHIDs: revs.map((r) => r.phid), types: ["revision.parent"] })) parentOf.set(e.sourcePHID, e.destinationPHID);
+    // A parent this poll doesn't read (one that landed days ago, say): its id from Phabricator.
+    const unknown = [...new Set(parentOf.values())].filter((phid) => !idOfRev.has(phid));
+    if (unknown.length) for (const r of await searchAll(conduit, "differential.revision.search", { constraints: { phids: unknown } })) idOfRev.set(r.phid, r.id);
+  };
   const txnsByRev = new Map<number, any[]>();
-  for (const id of revisions) {
-    txnsByRev.set(id, await searchAll(conduit, "transaction.search", { objectIdentifier: byId.get(id).phid }));
-  }
-
-  const phids = new Set<string>();
-  for (const r of revs) {
-    for (const rv of r.attachments.reviewers.reviewers) phids.add(rv.reviewerPHID);
-    phids.add(r.fields.authorPHID);
-  }
-  for (const txns of txnsByRev.values()) {
-    for (const t of txns) if (t.type === "inline" || t.type === "comment") for (const c of t.comments) phids.add(c.authorPHID);
-  }
-  const nameOf = await names(conduit, [...phids].sort());
+  const comments = async () => {
+    const txns = await Promise.all(revisions.map((id) => searchAll(conduit, "transaction.search", { objectIdentifier: byId.get(id).phid })));
+    revisions.forEach((id, i) => txnsByRev.set(id, txns[i]));
+    const phids = new Set<string>();
+    for (const r of revs) {
+      for (const rv of r.attachments.reviewers.reviewers) phids.add(rv.reviewerPHID);
+      phids.add(r.fields.authorPHID);
+    }
+    for (const txns of txnsByRev.values()) {
+      for (const t of txns) if (t.type === "inline" || t.type === "comment") for (const c of t.comments) phids.add(c.authorPHID);
+    }
+    return names(conduit, [...phids].sort());
+  };
   // Newest first: the first diff seen for a revision is its latest.
-  const diffs = await searchAll(conduit, "differential.diff.search", { constraints: { revisionPHIDs: revs.map((r) => r.phid) }, attachments: { commits: true }, order: "newest" });
+  const [, nameOf, diffs] = await Promise.all([
+    stack(),
+    comments(),
+    searchAll(conduit, "differential.diff.search", { constraints: { revisionPHIDs: revs.map((r) => r.phid) }, attachments: { commits: true }, order: "newest" }),
+  ]);
   const latest = new Map<string, any>();
   for (const d of diffs) if (!latest.has(d.fields.revisionPHID)) latest.set(d.fields.revisionPHID, d);
 
