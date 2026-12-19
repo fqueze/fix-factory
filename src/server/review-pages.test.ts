@@ -49,9 +49,8 @@ describe("reviewPages", () => {
     const dir = mkdtempSync(join(tmpdir(), "review-pages-"));
     try {
       const first = fakeApi();
-      const kept = reviewPages(first.api, "rev", new GitAnswers(dir));
-      await kept.stack({ dir: "/repo", range: "x..y" });
-      await kept.commit({ dir: "/repo", sha: "b".repeat(40) });
+      await reviewPages(first.api, "rev", new GitAnswers(dir)).prepare({ dir: "/repo", range: "x..y" });
+      assert.deepEqual([first.calls.read, first.calls.versions], [[["a", "b"]], 1], "read ahead at once");
       const next = fakeApi();
       const pages = reviewPages(next.api, "rev", new GitAnswers(dir));
       await pages.stack({ dir: "/repo", range: "x..y" });

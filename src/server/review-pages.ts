@@ -134,6 +134,11 @@ export function reviewPages(api: ReviewApi, rev: string, kept?: Kept) {
       await readVersions(stack, [patch]);
       return { sha: patch.sha, label: patch.label, source: patch.source, versions: versions.get(o.sha)! };
     },
+    // Reads ahead what the pages of `range`'s commits show, for them to come at once when asked.
+    async prepare(o: { dir: string; range: string }): Promise<void> {
+      const stack = await stackIn(o.dir);
+      await readVersions(stack, await read(stack, await stack.list(o.range)));
+    },
   };
 }
 

@@ -214,6 +214,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
   const unsubscribe = opts.state.subscribe((id) => {
     broadcast(`event: changed\ndata: ${JSON.stringify(id)}\n\n`);
     tellModel(id);
+    prepareLater(id);
   });
   // Keeps idle connections from being dropped by proxies, finds dead clients, and lets pages notice a dead
   // connection (a laptop waking up): an event they see, not a comment.
@@ -239,6 +240,7 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     sseClientCount: () => sseClients.size,
     close(callback?: (err?: Error) => void) {
       unsubscribe();
+      closed = true;
       spawner.stop();
       clearInterval(heartbeat);
       toTell.clear();
@@ -399,6 +401,46 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       bugUrl: (d) => enterBugUrl(d, opts.config),
     };
   }
+
+  // Each open request's stacks, their review pages read ahead (git's answers, the commits' sources and files'
+  // versions) once the stack changed, one at a time, for a page asked for later to come at once. By stack, what it
+  // was read for: its patches' shas and base.
+  const prepared = new Map<string, string>();
+  const toPrepare = new Set<string>(); // request ids
+  let preparing = false;
+  let closed = false;
+  function prepareLater(id: string): void {
+    if (closed) return;
+    toPrepare.add(id);
+    if (!preparing) void prepareNext();
+  }
+  async function prepareNext(): Promise<void> {
+    preparing = true;
+    // Changes come in bursts: read once they settled.
+    await new Promise((ok) => setTimeout(ok, 2000).unref());
+    while (toPrepare.size && !closed) {
+      const id = toPrepare.values().next().value!;
+      toPrepare.delete(id);
+      const r = opts.state.getRequest(id);
+      if (!r || r.step === "done") continue;
+      for (const stack of Object.values(r.stacks)) {
+        const key = `${r.id}/${stack.id}`;
+        const what = JSON.stringify([stack.base, stack.branch, stack.order.map((p) => r.patches[p]?.sha)]);
+        if (!stack.order.length || prepared.get(key) === what) continue;
+        prepared.set(key, what);
+        try {
+          const s = await served(r);
+          if (!s) return void (preparing = false);
+          const page = await buildStackReview({ repo, request: r, stack, annotations: annotationIo(r), served: s });
+          await s.pages.prepare({ dir: repo, range: page.title });
+        } catch {
+          // Shown, with what went wrong, when the page is asked for.
+        }
+      }
+    }
+    preparing = false;
+  }
+  for (const r of opts.state.listRequests()) prepareLater(r.id);
 
   // A push's commits, by its dry run's job: its output doesn't change once written.
   const dryRunCommits = new Map<string, string[]>();
