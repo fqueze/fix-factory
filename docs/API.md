@@ -10,11 +10,11 @@ Common to all:
 - Methods: `GET` and `HEAD` (same headers, no body) everywhere but the POST and OPTIONS routes below; others get
   **405**. An unknown path gets **404**.
 - Errors: plain text, or `{"error": "…"}` when the request accepts or sends `application/json`. 404 for an unknown
-  request, job, patch, item or stack; 502 when a viewer (stack-viewer, md-viewer, diff-viewer) or Bugzilla failed.
+  request, job, patch, item or stack; 502 when md-viewer's API or Bugzilla failed.
 - Bodies: `Cache-Control: no-store`; over 1 KB, gzipped for `Accept-Encoding: gzip` unless from this machine.
 - Data, not HTML: the page is a shell whose script (`src/view/html/page.ts`) renders the JSON below in the browser;
-  the CLI (`src/cli/ui.ts`) renders text from the same models. The HTML the server sends is the shell, the review pages
-  and agent files the viewers render, and the static files.
+  the CLI (`src/cli/ui.ts`) renders text from the same models. The only HTML the server sends is the page's shell, the
+  review pages' shell, and md-viewer's assets.
 
 ## Pages (HTML)
 
@@ -112,31 +112,46 @@ One job's:
 
 404 for a job not of that request.
 
-## Review pages (HTML, from the stack-viewer)
+## Review pages and agent files
 
-### GET /requests/<id>/stacks/<stack>/review
-A stack's review page, with its patches' annotations. Query `base`: a revision name to diff from (400 if not one).
+Pages of their own, linked from the page: a stack's review, a commit's page (in a review page's frame), a patch's, the
+commits a try push carries, an item's DEBUG commits, and an agent's file. The server sends their data; the page's
+script renders it with md-viewer's renderers (served under `/review-lib/`), and the factory's part of a review page
+(`src/view/html/review.ts`: what sends your comments, approvals and bug numbers). The data is read with md-viewer's
+API (the stack-viewer's `lib/api.js`): 502 without one, or when it failed.
 
-### GET /requests/<id>/review/<sha>
-One commit's page (40-hex sha), for a review page's frame. Query `patch`: whose annotation it carries (404 unknown);
-`a=1`: annotated, with the send bar. 404 when the stack-viewer has no page API.
+### GET /requests/<id>/(stacks/<stack>/review|review/<sha>|patches/<patch>/view|pushes/<push>/view|items/<item>/debug|items/<item>/files/<name>|items/<item>/file)
+The review pages' shell (`src/server/review.html`): its script (`src/view/html/review-page.ts`) reads the page's data
+(below, the same path under `/api`) and renders it in place of the shell, before the page's load event (a commit's
+page is a review page's frame, which md-viewer's script listens to once it loaded). An agent's file is shown in a
+sandboxed frame (scripts, no same origin, no network but the page's inline styles and scripts): it can hold the
+agent's raw HTML. 404 for an unknown request, stack, patch, push, item or file.
 
-### GET /requests/<id>/patches/<patch>/view
-One patch's page.
+### GET /api/requests/<id>/(stacks/<stack>/review|review/<sha>|patches/<patch>/view|pushes/<push>/view|items/<item>/debug|items/<item>/files/<name>|items/<item>/file)
+JSON, a page's data:
+- `stacks/<stack>/review`: `ReviewStack` (`src/server/stack-review.ts`): the stack's commits as md-viewer's list has
+  them (`commitSummary`), each one's page (`review/<sha>`), its annotations, and `send` (the request, stack, patches by
+  sha, the bugs to file). Query `base`: a revision name to diff from (400 if not one).
+- `review/<sha>` (40-hex sha): `ReviewCommit`: its source, its files' versions, its annotation. Query `patch`: whose
+  annotation it carries (404 unknown); `a=1`: annotated, with the send bar.
+- `patches/<patch>/view`: `ReviewStack` of one patch; comments go to its author.
+- `pushes/<push>/view`: `ReviewStack` of the commits a try push carries, without `send`. 404 when none.
+- `items/<item>/debug`: `ReviewStack` of an item's commits as its author's latest report has them (DEBUG commits for
+  try, or a fix not imported yet). 404 when none.
+- `items/<item>/files/<name>`: `AgentFileModel` (`src/server/agent-files.ts`), an agent's file of an item (`<name>`
+  lowercase, one of the known agent files): its text, a patch (`.diff`, `.patch`) or Markdown. 404 `no such file`.
+- `items/<item>/file`: the same, for a path: query `path`, relative to the agent's files (must match `AGENT_PATH`).
 
-### GET /requests/<id>/pushes/<push>/view
-The commits a try push carries. 404 when none.
+### GET /review-lib/lib/<module>
+One of md-viewer's modules (`<module>`: `api.js`, `render.js`, `diff-page.js`…), the current version's: a module
+re-exporting it from its `/review-lib/<rev>/lib/` path. The review pages' import map names it `md-viewer/<module>`.
 
-### GET /requests/<id>/items/<item>/debug
-An item's commits as its author's latest report has them (DEBUG commits for try, or a fix not imported yet). 404
-when none.
-
-### GET /requests/<id>/items/<item>/files/<name>
-An agent's file of an item (`<name>` lowercase, one of the known agent files), rendered by md-viewer/diff-viewer,
-with a restrictive CSP. 404 `no such file`.
-
-### GET /requests/<id>/items/<item>/file
-Same, for a path: query `path`, relative to the agent's files (must match `AGENT_PATH`).
+### GET /review-lib/<rev>/<path>
+A file of md-viewer at version `<rev>` (`src/server/review-lib.ts`): its modules and its packages', their imports
+rewritten for the browser (a package's name its entry point's path, a Node built-in
+`/view/html/node-shims.ts?m=<name>`), a CommonJS one as a module; style sheets and JSON as they are. Query `raw`:
+the file as it is (what md-viewer reads: its assets, highlight.js's scripts). Cached immutably; 404 if `<rev>` isn't
+the current one or the file isn't a module, style sheet or JSON file of it.
 
 ### GET /review-assets/<rev>/<asset>
 A review page's CSS/JS (`<asset>`: `name.css`, `name.js`, or under `hljs/`), from the md-viewer at revision `<rev>`.
@@ -173,4 +188,4 @@ Sends commands with a retry key (`X-Send-Key`).
 ### GET /view/html/<module>.ts
 The page's TypeScript modules, `src/view/html/<module>.ts`, served as JavaScript ES modules (`text/javascript`) with
 their types stripped (`stripTypeScriptTypes`): no build step. Type-only imports (of `src/view/model/`) are erased.
-404 for any other path.
+`node-shims.ts?m=<name>` stands for the Node built-in `<name>` in md-viewer's modules. 404 for any other path.

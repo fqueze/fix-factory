@@ -17,7 +17,8 @@ patches on Phabricator. Node 24 + TypeScript, no frameworks, no dependencies bey
   `job`, `history`, `files`, `show`, `search` (`docs/CLI.md`). Use it rather than grepping `events.jsonl`.
 - The web UI: `src/server/server.ts` sends JSON (`docs/API.md`) and the page's shell; the page (`src/view/html/page.ts`)
   renders the models (`src/view/model/`) with `src/view/html/` in the browser and morphs updates in (`docs/UI.md`);
-  `src/server/client.js` handles clicks, `style.css`.
+  `src/server/client.js` handles clicks, `style.css`. The review pages and agent files render their data in the browser
+  with md-viewer's renderers (`src/view/html/review-page.ts`).
 - `prompts/*.md` and `schemas/*.json`: each agent's prompt and its report's JSON schema.
   `docs/PROMPTS.md` is generated: run `node src/tools/prompts-doc.ts` after changing a prompt (a test checks it).
 - `docs/`: `CONTRACTS.md` (conventions, state layout, where each file is, worktrees and their slots),

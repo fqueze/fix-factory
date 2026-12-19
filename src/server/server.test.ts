@@ -28,9 +28,7 @@ const server = createFactoryServer({
   config: {
     port: 0,
     profilerOrigin: "http://localhost:4242",
-    stackViewerCommand: [process.execPath, join(FIXTURES, "fake-stack-viewer.js")],
-    mdViewerCommand: [process.execPath, join(FIXTURES, "fake-md-viewer.js")],
-    diffViewerCommand: [process.execPath, join(FIXTURES, "fake-md-viewer.js")],
+    stackViewerCommand: [join(FIXTURES, "md-viewer", "stack-viewer.js")],
     stateDir,
     worktreesDir: stateDir,
     firefoxRepo: "/build/firefox",
@@ -395,57 +393,98 @@ describe("agent activity, transcript and profile", () => {
   });
 });
 
-describe("GET /requests/:id/stacks/:stack/review", () => {
-  it("runs stack-viewer on the stack's range (in the main checkout once its worktree is gone) and injects the send button", async () => {
+describe("review pages", () => {
+  const json = async (path: string) => {
+    const r = await fetch(`${base}/api${path}`);
+    assert.equal(r.status, 200, `${path}: ${r.status}`);
+    return (await r.json()) as Record<string, any>;
+  };
+
+  it("serves their shell, whose script renders their data, read with md-viewer's API", async () => {
     const r = await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review`);
     assert.equal(r.status, 200);
-    const page = await r.text();
-    const args = JSON.parse(page.match(/<pre id="args">(.*?)<\/pre>/)![1]);
+    const shell = await r.text();
+    assert.match(shell, /<script type="importmap">\{ "imports": \{ "md-viewer\/": "\/review-lib\/lib\/" \} \}<\/script>/);
+    assert.match(shell, /<script type="module" src="\/view\/html\/review-page\.ts"><\/script>/);
+    assert.equal((await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/nope/review`)).status, 404);
+    assert.equal((await fetch(`${base}/requests/nope/patches/p-prefs/view`)).status, 404);
+    assert.equal((await fetch(`${base}/requests/r-20261010-xpcshell-cwd/patches/nope/view`)).status, 404);
+  });
+
+  it("gives a stack's commits from its range, each one's page, its annotations and where its comments go", async () => {
+    const stack = await json("/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review");
     const first = state.getRequest("r-20261010-xpcshell-cwd")!.patches["p-prefs"].sha;
-    assert.deepEqual(args.slice(0, 4), ["--no-open", "-R", "/build/firefox", "-o"]);
-    assert.equal(args[5], `${first}^..ff/storage-unit`);
-    assert.ok(page.indexOf('id="ff-send"') < page.indexOf("</body>"));
-    assert.match(page, /Send comments to the factory/);
-    assert.match(page, /mdvReviewComments/);
-    const cfg = JSON.parse(page.match(/<script type="application\/json" id="ff-review-config">(.*?)<\/script>/)![1]);
-    assert.equal(cfg.stack, "storage-unit");
-    assert.equal(cfg.request, "r-20261010-xpcshell-cwd");
-    assert.equal(cfg.shas[first], "p-prefs");
+    assert.equal(stack.title, `${first}^..ff/storage-unit`);
+    assert.equal(stack.where, "/build/firefox");
+    assert.deepEqual(stack.commits, [{ sha: "a".repeat(40), label: "a".repeat(12) }, { sha: "b".repeat(40), label: "b".repeat(12) }]);
+    assert.deepEqual(stack.pages, ["a", "b"].map((c) => `/requests/r-20261010-xpcshell-cwd/review/${c.repeat(40)}?a=1`));
+    assert.match(stack.assetRev, /^[0-9a-f]{12}$/);
+    assert.equal(stack.send.stack, "storage-unit");
+    assert.equal(stack.send.request, "r-20261010-xpcshell-cwd");
+    assert.equal(stack.send.shas[first], "p-prefs");
+    assert.deepEqual(stack.send.annotations, stack.annotations, "the script updates them in place");
+    assert.deepEqual(stack.annotations.commits[first].status, { kind: "unreviewed", label: "Needs review", tooltip: "Needs your review: Approve is at the end of its page" });
+    assert.equal(stack.annotations.commits[first].actions[0].id, "approve");
   });
 
   it("opens the stack of the request it's asked for when two requests have a stack of the same id", async () => {
     const other = structuredClone(state.getRequest("r-20261007-focus")!);
     other.stacks["storage-unit"] = { ...other.stacks.focus, id: "storage-unit", worktree: stateDir };
     state.set(other);
-    const page = await (await fetch(`${base}/requests/r-20261007-focus/stacks/storage-unit/review`)).text();
-    assert.equal(JSON.parse(page.match(/<pre id="args">(.*?)<\/pre>/)![1])[2], stateDir);
-    assert.equal(JSON.parse(page.match(/<script type="application\/json" id="ff-review-config">(.*?)<\/script>/)![1]).request, "r-20261007-focus", "its comments go to that request");
+    assert.equal((await json("/requests/r-20261007-focus/stacks/storage-unit/review")).send.request, "r-20261007-focus", "its comments go to that request");
     delete other.stacks["storage-unit"];
     state.set(other);
   });
 
-  it("takes the base from the URL", async () => {
-    const page = await (await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=central`)).text();
-    assert.match(page, /&quot;central\.\.ff\/storage-unit&quot;|"central\.\.ff\/storage-unit"/);
-  });
-
-  it("refuses a base that isn't a revision name", async () => {
+  it("takes the base from the URL, else the stack's own, and refuses one that isn't a revision name", async () => {
+    assert.equal((await json("/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=central")).title, "central..ff/storage-unit");
+    assert.equal((await json("/requests/r-20261007-focus/stacks/focus/review")).title, "central..ff/focus");
     for (const bad of ["--upload-pack=touch /tmp/x", "-n", "a..b", "a b", ""]) {
-      const r = await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=${encodeURIComponent(bad)}`);
+      const r = await fetch(`${base}/api/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=${encodeURIComponent(bad)}`);
       assert.equal(r.status, 400, bad);
     }
   });
 
-  it("uses the stack's own base", async () => {
-    const page = await (await fetch(`${base}/requests/r-20261007-focus/stacks/focus/review`)).text();
-    assert.match(page, /&quot;central\.\.ff\/focus&quot;|"central\.\.ff\/focus"/);
+  it("reports md-viewer's failures", async () => {
+    const r = await fetch(`${base}/api/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=fail`, { headers: { Accept: "application/json" } });
+    assert.equal(r.status, 502);
+    assert.match(((await r.json()) as { error: string }).error, /bad revision/);
   });
 
-  it("reports stack-viewer failures and unknown stacks", async () => {
-    const r = await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review?base=fail`);
-    assert.equal(r.status, 502);
-    assert.match(await r.text(), /bad revision/);
-    assert.equal((await fetch(`${base}/requests/r-20261010-xpcshell-cwd/stacks/nope/review`)).status, 404);
+  it("gives a commit's source and its patch's annotation, with the send bar", async () => {
+    const commit = await json(`/requests/r-20261010-xpcshell-cwd/review/${"a".repeat(40)}?a=1&patch=p-prefs`);
+    assert.equal(commit.source, `commit ${"a".repeat(40)}\n`);
+    assert.equal(commit.annotated, true);
+    assert.equal(commit.sendBar, true);
+    assert.equal((commit.annotation as { actions: { id: string }[] }).actions[0].id, "approve");
+    const plain = await json(`/requests/r-20261010-xpcshell-cwd/review/${"b".repeat(40)}`);
+    assert.deepEqual([plain.annotated, plain.annotation, plain.sendBar], [false, null, false]);
+    assert.equal((await fetch(`${base}/api/requests/r-20261010-xpcshell-cwd/review/${"a".repeat(40)}?patch=nope`)).status, 404);
+  });
+
+  it("gives a patch alone, its comments going to its author", async () => {
+    const p = state.getRequest("r-20261010-xpcshell-cwd")!.patches["p-prefs"];
+    const view = await json("/requests/r-20261010-xpcshell-cwd/patches/p-prefs/view");
+    assert.equal(view.title, `${p.sha}^..${p.sha}`);
+    assert.deepEqual([view.send.request, view.send.patch, view.send.shas], ["r-20261010-xpcshell-cwd", "p-prefs", { [p.sha]: "p-prefs" }]);
+  });
+
+  it("serves md-viewer's modules to the browser, their imports as it finds them", async () => {
+    const rev = (await json("/requests/r-20261010-xpcshell-cwd/patches/p-prefs/view")).assetRev;
+    assert.equal(await (await fetch(`${base}/review-lib/lib/api.js`)).text(), `export * from "/review-lib/${rev}/lib/api.js";\n`);
+    const api = await fetch(`${base}/review-lib/${rev}/lib/api.js`);
+    assert.equal(api.headers.get("content-type"), "text/javascript; charset=utf-8");
+    const text = await api.text();
+    assert.match(text, /import path from '\/view\/html\/node-shims\.ts\?m=path';/);
+    assert.match(text, new RegExp(`import \\{ parse \\} from '/review-lib/${rev}/node_modules/esm-pkg/index\\.js';`));
+    assert.match(text, new RegExp(`import cjs from '/review-lib/${rev}/node_modules/cjs-pkg/index\\.js';`));
+    const cjs = await (await fetch(`${base}/review-lib/${rev}/node_modules/cjs-pkg/index.js`)).text();
+    assert.match(cjs, /^import __require0 from "\.\/one\.js";\nconst module = \{ exports: \{\} \};/);
+    assert.match(cjs, /module\.exports = \{ one: __require0 \};\n\nexport default module\.exports;/);
+    assert.equal(await (await fetch(`${base}/review-lib/${rev}/node_modules/cjs-pkg/index.js?raw`)).text(), 'module.exports = { one: require("./one") };\n');
+    assert.equal(await (await fetch(`${base}/review-lib/${rev}/assets/style.css`)).text(), "body { color: red }\n");
+    for (const bad of ["lib/../../server.test.ts", "stack-viewer.sh", "lib/nope.js"]) assert.equal((await fetch(`${base}/review-lib/${rev}/${bad}`)).status, 404, bad);
+    assert.equal((await fetch(`${base}/review-lib/000000000000/lib/api.js`)).status, 404, "another version");
   });
 });
 
@@ -513,8 +552,8 @@ describe("GET /api/requests/:id/pushes/:push/tasks", () => {
   });
 });
 
-describe("GET /requests/:id/items/:item/files/:which", () => {
-  it("renders its author's evidence and reproduction with md-viewer and its widening patch with diff-viewer, from its worktree only", async () => {
+describe("GET /api/requests/:id/items/:item/files/:which", () => {
+  it("gives its author's evidence and reproduction as Markdown and its widening patch as a diff, from its worktree only", async () => {
     const ID = "r-20261015-enterprisepolicies";
     const r = structuredClone(state.getRequest(ID)!);
     const wt = mkdtempSync(join(tmpdir(), "ff-wt-"));
@@ -525,13 +564,18 @@ describe("GET /requests/:id/items/:item/files/:which", () => {
     r.jobs["j-inv-tp"].cwd = wt;
     i.investigation = { state: "fix verified locally", summary: "s", cause: "c", verification: "v", commits: [], landsAfter: [], feedback: [], files: { evidence: "artifacts/evidence.md", reproduction: "../outside.md", widening: "artifacts/reproduction.diff" } };
     state.set(r);
-    const url = (which: string) => `${base}/requests/${ID}/items/${i.id}/files/${which}`;
-    const evidence = await (await fetch(url("evidence"))).text();
-    assert.match(evidence, /<pre id="args">\["-n","--no-open","--",".*\/artifacts\/evidence\.md"\]<\/pre><pre id="text"># The query holds the window/);
-    const widening = await (await fetch(url("widening"))).text();
-    assert.match(widening, /"--no-open","-t","widening: [^"]*","-o"/);
+    const url = (which: string) => `${base}/api/requests/${ID}/items/${i.id}/files/${which}`;
+    const evidence = (await (await fetch(url("evidence"))).json()) as Record<string, string>;
+    assert.equal(evidence.kind, "markdown");
+    assert.equal(evidence.text, "# The query holds the window\n");
+    assert.match(evidence.file, /\/artifacts\/evidence\.md$/);
+    const widening = (await (await fetch(url("widening"))).json()) as Record<string, string>;
+    assert.equal(widening.kind, "diff");
+    assert.match(widening.title, /^widening: /);
     assert.equal((await fetch(url("reproduction"))).status, 404, "not outside the worktree");
     assert.equal((await fetch(url("other"))).status, 404);
+    assert.equal((await fetch(`${base}/requests/${ID}/items/${i.id}/files/reproduction`)).status, 404, "nor its page");
+    assert.equal((await fetch(`${base}/requests/${ID}/items/${i.id}/files/evidence`)).status, 200);
     rmSync(wt, { recursive: true, force: true });
   });
 
@@ -545,8 +589,8 @@ describe("GET /requests/:id/items/:item/files/:which", () => {
     r.jobs["j-inv-tp"].cwd = join(stateDir, "gone-worktree");
     i.investigation = { state: "fix verified locally", summary: "s", cause: "c", verification: "v", commits: [], landsAfter: [], feedback: [], files: { evidence: "artifacts/evidence.md", reproduction: "artifacts/reproduction.md" } };
     state.set(r);
-    const url = (which: string) => `${base}/requests/${ID}/items/${i.id}/files/${which}`;
-    assert.match(await (await fetch(url("evidence"))).text(), /<pre id="text"># From the item's folder/);
+    const url = (which: string) => `${base}/api/requests/${ID}/items/${i.id}/files/${which}`;
+    assert.equal(((await (await fetch(url("evidence"))).json()) as { text: string }).text, "# From the item's folder\n");
     assert.equal((await fetch(url("reproduction"))).status, 404, "not copied: nowhere");
     rmSync(join(stateDir, "requests", ID, "items"), { recursive: true, force: true });
   });
@@ -593,79 +637,22 @@ describe("POST /api/bugs/filed", () => {
   });
 });
 
-describe("review pages of a stack-viewer that takes --annotations", () => {
-  const annotated = createFactoryServer({
-    config: { port: 0, profilerOrigin: "", stackViewerCommand: [process.execPath, join(FIXTURES, "fake-stack-viewer-annotations.js")], stateDir, worktreesDir: stateDir, firefoxRepo: stateDir, maxAgents: 1, maxBuilds: 1 },
-    state,
-    sink,
-  });
-  let at = "";
-  before(async () => {
-    await new Promise<void>((done) => annotated.listen(0, "127.0.0.1", done));
-    at = `http://127.0.0.1:${(annotated.address() as AddressInfo).port}`;
-  });
-  after(() => {
-    annotated.closeAllConnections();
-    annotated.close();
-  });
-
-  it("passes each commit's annotations, and the script sending approvals, comments and answers", async () => {
-    const page = await (await fetch(`${at}/requests/r-20261010-xpcshell-cwd/stacks/storage-unit/review`)).text();
-    const args = JSON.parse(page.match(/<pre id="args">(.*?)<\/pre>/)![1]);
-    assert.equal(args[args.indexOf("--annotations") + 1].endsWith("annotations.json"), true);
-    const r = state.getRequest("r-20261010-xpcshell-cwd")!;
-    const sha = r.patches["p-prefs"].sha;
-    const annotations = JSON.parse(page.match(/<pre id="annotations">(.*?)<\/pre>/s)![1].replaceAll("&lt;", "<").replaceAll("&amp;", "&"));
-    assert.deepEqual(annotations.commits[sha].status, { kind: "unreviewed", label: "Needs review", tooltip: "Needs your review: Approve is at the end of its page" });
-    assert.equal(annotations.commits[sha].actions[0].id, "approve");
-    const cfg = JSON.parse(page.match(/<script type="application\/json" id="ff-review-config">(.*?)<\/script>/)![1]);
-    assert.deepEqual(cfg.annotations, annotations, "the script updates them in place");
-    assert.match(page, /"mdv-action"/);
-    assert.match(page, /cmd: "review-send"/);
-    assert.match(page, /mdvReviewMarkSent/);
-    const view = await (await fetch(`${at}/requests/r-20261010-xpcshell-cwd/patches/p-prefs/view`)).text();
-    assert.match(view, /--annotations/);
-  });
-});
-
-describe("GET /requests/:id/patches/:patch/view", () => {
-  it("runs stack-viewer on the patch alone, in its worktree or the main checkout once that is gone, with a button sending comments to its author", async () => {
-    const p = state.getRequest("r-20261010-xpcshell-cwd")!.patches["p-prefs"];
-    const r = await fetch(`${base}/requests/r-20261010-xpcshell-cwd/patches/p-prefs/view`);
-    assert.equal(r.status, 200);
-    const page = await r.text();
-    const args = JSON.parse(page.match(/<pre id="args">(.*?)<\/pre>/)![1]);
-    assert.deepEqual(args.slice(0, 3), ["--no-open", "-R", "/build/firefox"]);
-    assert.equal(args.at(-1), `${p.sha}^..${p.sha}`);
-    const cfg = JSON.parse(page.match(/<script type="application\/json" id="ff-review-config">(.*?)<\/script>/)![1]);
-    assert.deepEqual(cfg, { request: "r-20261010-xpcshell-cwd", patch: "p-prefs", shas: { [p.sha]: "p-prefs" } });
-    assert.match(page, /cmd: "comment-fix"/);
-  });
-
-  it("refuses unknown requests and patches", async () => {
-    assert.equal((await fetch(`${base}/requests/r-20261010-xpcshell-cwd/patches/nope/view`)).status, 404);
-    assert.equal((await fetch(`${base}/requests/nope/patches/p-prefs/view`)).status, 404);
-  });
-});
-
-describe("agent files: symlinks and script", () => {
-  it("refuses a symlink out of the worktree and serves the page sandboxed, without script", async () => {
+describe("agent files: symlinks", () => {
+  it("refuses a symlink out of the worktree", async () => {
     const ID = "r-20261015-enterprisepolicies";
     const r = structuredClone(state.getRequest(ID)!);
     const wt = mkdtempSync(join(tmpdir(), "ff-wt-"));
     const outside = mkdtempSync(join(tmpdir(), "ff-outside-"));
     writeFileSync(join(outside, "secret.md"), "secret\n");
     mkdirSync(join(wt, "artifacts"));
-    writeFileSync(join(wt, "artifacts", "evidence.md"), "<script>fetch('/api/commands', { method: 'POST' })</script>\n");
+    writeFileSync(join(wt, "artifacts", "evidence.md"), "evidence\n");
     symlinkSync(join(outside, "secret.md"), join(wt, "artifacts", "reproduction.md"));
     const i = r.items["i-browser-policy-trackingprotection"];
     r.jobs["j-inv-tp"].cwd = wt;
     i.investigation = { state: "fix verified locally", summary: "s", cause: "c", verification: "v", commits: [], landsAfter: [], feedback: [], files: { evidence: "artifacts/evidence.md", reproduction: "artifacts/reproduction.md" } };
     state.set(r);
-    const url = (which: string) => `${base}/requests/${ID}/items/${i.id}/files/${which}`;
-    const evidence = await fetch(url("evidence"));
-    assert.equal(evidence.status, 200);
-    assert.match(evidence.headers.get("content-security-policy")!, /^sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; /);
+    const url = (which: string) => `${base}/api/requests/${ID}/items/${i.id}/files/${which}`;
+    assert.equal((await fetch(url("evidence"))).status, 200);
     assert.equal((await fetch(url("reproduction"))).status, 404, "symlink out of the worktree");
     rmSync(wt, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });

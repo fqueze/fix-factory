@@ -25,11 +25,10 @@ export interface FactoryConfig {
   phabPollMinutes?: number; // default 10, while you are present
   phabPollHours?: number; // default 3, while you are away
   claudeCommand: string[]; // e.g. ["mozsb", "claude"]; the runner appends -p and its flags
-  // The viewers the page runs; by default the factory's own (tools.ts update).
+  // The stack-viewer whose md-viewer (its lib/api.js and renderers) the review pages and agent files are read and
+  // rendered with; by default the factory's own (tools.ts update).
   stackViewerCommand?: string[];
   mozPhabCommand?: string; // the moz-phab the commands you copy run, default "moz-phab" (yours: a fork, an alias)
-  mdViewerCommand?: string[]; // for the authors' evidence and reproduction files
-  diffViewerCommand?: string[]; // for their widening patches
   profilerOrigin?: string; // a profiler front end for the profile links; by default the factory's own, on profilerPort
   profilerPort?: number; // where the page server serves it, by default port + 1
   bugzillaEmail?: string; // the bugs to file are assigned to it, ASSIGNED: you attach their patches

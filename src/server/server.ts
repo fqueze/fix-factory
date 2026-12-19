@@ -20,12 +20,13 @@ import { buildFeedback, readFeedback } from "../view/model/feedback.ts";
 import { buildStrip, onTry } from "../view/model/overview.ts";
 import { buildRequestProfile } from "./request-profile.ts";
 import type { NetEntry } from "../lib/netlog.ts";
-import { buildPatchView, buildPushView, buildStackReview, isRevName, sendFromReviewBar, takesAnnotations, type Served } from "./stack-review.ts";
+import { buildPatchView, buildPushView, buildStackReview, isRevName, type ReviewCommit, type Served } from "./stack-review.ts";
 import { commitAnnotation, gitIn, type AnnotationIo } from "./review-annotations.ts";
 import { reviewApi, reviewPages, type ReviewPages } from "./review-pages.ts";
 import { fingerprinter } from "../lib/fingerprint.ts";
 import { filedBugs, matchFiledBugs, settledKeys, type FiledBug, type PendingDraft } from "./bug-match.ts";
-import { AGENT_FILE_CSP, AGENT_FILES, agentFilePath, itemFilePath, renderAgentFile, type AgentFile } from "./agent-files.ts";
+import { AGENT_FILES, agentFileModel, agentFilePath, itemFilePath, type AgentFile } from "./agent-files.ts";
+import { currentModule, reviewLibFile } from "./review-lib.ts";
 import { buildPushTasks } from "../view/model/tasks.ts";
 import { defaultDeps, fetchJobs, fetchPush, type DryRunResult, type TreeherderJob } from "../cli/try.ts";
 import { dryRunJobs, type TryJob } from "../cli/task-set.ts";
@@ -41,7 +42,7 @@ import { overviewOrder } from "../view/model/summary.ts";
 import { jsonDiff } from "../view/html/json-diff.ts";
 
 export interface ServerOptions {
-  config: Pick<FactoryConfig, "port" | "profilerOrigin" | "profilerPort" | "stackViewerCommand" | "mozPhabCommand" | "mdViewerCommand" | "diffViewerCommand" | "stateDir" | "maxAgents" | "maxWorktrees" | "maxBuilds" | "allowedHosts" | "bugzillaEmail" | "worktreesDir" | "firefoxRepo"> & Partial<Pick<FactoryConfig, "baseRef" | "claudeCommand">>;
+  config: Pick<FactoryConfig, "port" | "profilerOrigin" | "profilerPort" | "stackViewerCommand" | "mozPhabCommand" | "stateDir" | "maxAgents" | "maxWorktrees" | "maxBuilds" | "allowedHosts" | "bugzillaEmail" | "worktreesDir" | "firefoxRepo"> & Partial<Pick<FactoryConfig, "baseRef" | "claudeCommand">>;
   state: StateSource;
   sink: CommandSink;
   now?: () => number;
@@ -353,23 +354,21 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     return gitKept.get(k);
   };
 
-  // The review pages, served from md-viewer's API when the stack-viewer has one (review-pages.ts).
+  // What the review pages show, read with md-viewer's API when the stack-viewer has one (review-pages.ts).
   const pagesByRev = new Map<string, ReviewPages>();
   async function served(r: RequestState): Promise<Served | undefined> {
     const found = await reviewApi(stackViewer);
     if (!found) return undefined;
     if (!pagesByRev.has(found.rev)) pagesByRev.set(found.rev, reviewPages(found.api));
-    const pages = pagesByRev.get(found.rev)!;
     return {
-      pages,
+      pages: pagesByRev.get(found.rev)!,
+      rev: found.rev,
       pageUrl: (sha, patch, annotated) => `/requests/${encodeURIComponent(r.id)}/review/${sha}?${new URLSearchParams({ ...(annotated ? { a: "1" } : {}), ...(patch ? { patch } : {}) })}`,
-      assetUrl: (name) => `/review-assets/${found.rev}/${name}`,
     };
   }
 
-  // What a review page's annotations are made from, when its stack-viewer takes them.
-  async function annotationIo(r: RequestState, req: IncomingMessage): Promise<AnnotationIo | undefined> {
-    if (!(await takesAnnotations(stackViewer))) return undefined;
+  // What a review page's annotations are made from.
+  function annotationIo(r: RequestState): AnnotationIo {
     return {
       git,
       fingerprint,
@@ -539,6 +538,81 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       throw new HttpError(404, `unknown request: ${id}`);
     }
     return r;
+  }
+
+  // The review pages and agent files, under a request: a stack's review, a commit's page, a patch's, a push's, an item's
+  // DEBUG commits, an item's file by name or by path. Their data is at the same path under /api.
+
+  // What a review page's path names; 404 when it doesn't exist.
+  function reviewTarget(m: RegExpMatchArray, url: URL) {
+    const request = getRequest(decodeURIComponent(m[1]));
+    const [stackId, sha, patchId, pushId, itemId] = [m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? undefined : decodeURIComponent(x)));
+    const stack = stackId === undefined ? undefined : request.stacks[stackId];
+    if (stackId !== undefined && !stack) throw new HttpError(404, `unknown stack: ${stackId}`);
+    const patch = patchId === undefined ? undefined : request.patches[patchId];
+    if (patchId !== undefined && !patch) throw new HttpError(404, "unknown patch");
+    if (pushId !== undefined && !request.pushes[pushId]) throw new HttpError(404, "no such push");
+    const item = itemId === undefined ? undefined : request.items[itemId];
+    if (itemId !== undefined && !item) throw new HttpError(404, "no such item");
+    // An agent's file of an item: by its name (evidence, reproduction, widening), or by its path (query path).
+    const name = m[8];
+    const rel = url.searchParams.get("path") ?? "";
+    const file = !item || (m[7] !== "file" && name === undefined) ? undefined : name !== undefined ? (AGENT_FILES.includes(name as AgentFile) ? agentFilePath(request, item, name as AgentFile, opts.config) : undefined) : AGENT_PATH.test(rel) ? itemFilePath(request, item, rel, opts.config) : undefined;
+    if (item && (m[7] === "file" || name !== undefined) && !file) throw new HttpError(404, "no such file");
+    return { request, stack, sha, patch, pushId, item, what: m[7], file, fileName: name ?? rel };
+  }
+
+  // md-viewer's API, which reads what the review pages show: 502 without one.
+  async function servedOrFail(r: RequestState): Promise<Served> {
+    const s = await served(r);
+    if (!s) throw new HttpError(502, "this stack-viewer has no md-viewer API (lib/api.js) to read the review pages' data with");
+    return s;
+  }
+
+  // A review page's data (stack-review.ts, agent-files.ts).
+  async function reviewData(m: RegExpMatchArray, url: URL): Promise<unknown> {
+    const t = reviewTarget(m, url);
+    const { request } = t;
+    const viewer = <T>(p: Promise<T>) =>
+      p.catch((e: unknown) => {
+        throw e instanceof HttpError ? e : new HttpError(502, errorMessage(e));
+      });
+    if (t.stack) {
+      const base = url.searchParams.get("base") ?? undefined;
+      if (base !== undefined && !isRevName(base)) throw new HttpError(400, `not a revision name: ${base}`);
+      const s = await servedOrFail(request);
+      return viewer(buildStackReview({ repo: opts.config.firefoxRepo, request, stack: t.stack, base, annotations: annotationIo(request), served: s }));
+    }
+    if (t.sha) {
+      // One commit, for a review page's frame: with its patch's annotation as it is now.
+      const patchId = url.searchParams.get("patch");
+      const patch = patchId === null ? undefined : request.patches[patchId];
+      if (patchId !== null && !patch) throw new HttpError(404, "unknown patch");
+      const s = await servedOrFail(request);
+      const annotated = url.searchParams.get("a") === "1";
+      const sha = t.sha;
+      const commit = await viewer(s.pages.commit({ dir: opts.config.firefoxRepo, sha }));
+      return { ...commit, annotated, annotation: annotated && patch ? commitAnnotation(request, patch, sha, annotationIo(request)) : null, sendBar: annotated && patch !== undefined, assetRev: s.rev } satisfies ReviewCommit;
+    }
+    if (t.patch) {
+      const s = await servedOrFail(request);
+      return viewer(buildPatchView({ repo: opts.config.firefoxRepo, request, patch: t.patch, annotations: annotationIo(request), served: s }));
+    }
+    if (t.pushId !== undefined) {
+      const { d } = pushDryRun(m[1], encodeURIComponent(t.pushId));
+      if (d.commits.length === 0) throw new HttpError(404, "this push carries no commits");
+      return viewer(buildPushView({ repo: opts.config.firefoxRepo, commits: d.commits, served: await servedOrFail(request) }));
+    }
+    const item = t.item!;
+    if (t.what === "debug") {
+      // An item's commits as its author's latest report has them: DEBUG ones waiting to go to try on top of the stack,
+      // or a fix not imported yet (it waits for your answer).
+      const commits = (item.lastReport?.report as { commits?: string[] } | undefined)?.commits ?? [];
+      if (commits.length === 0) throw new HttpError(404, "no DEBUG commits");
+      return viewer(buildPushView({ repo: opts.config.firefoxRepo, commits: [...commits].reverse(), served: await servedOrFail(request) }));
+    }
+    const s = await servedOrFail(request);
+    return agentFileModel({ path: t.file!, title: `${t.fileName}: ${item.group.tests.join(", ")}`, home: homeDir, assetRev: s.rev });
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -730,96 +804,31 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       res.writeHead(200, { "Content-Type": m[3] === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", "Content-Length": buf.length, "Cache-Control": "public, max-age=31536000, immutable" });
       return void res.end(req.method === "HEAD" ? undefined : buf);
     }
-    // One commit's page, for a review page's frame: with its patch's annotation as it is now.
-    if ((m = path.match(/^\/requests\/([^/]+)\/review\/([0-9a-f]{40})$/))) {
-      const request = getRequest(decodeURIComponent(m[1]));
-      const patchId = url.searchParams.get("patch");
-      const patch = patchId === null ? undefined : request.patches[patchId];
-      if (patchId !== null && !patch) throw new HttpError(404, "unknown patch");
-      const s = await served(request);
-      if (!s) throw new HttpError(404, "this stack-viewer has no API to serve pages from");
-      const annotated = url.searchParams.get("a") === "1";
-      const io = annotated && patch ? await annotationIo(request, req) : undefined;
-      let page: string;
-      try {
-        page = await s.pages.page({ dir: opts.config.firefoxRepo, sha: m[2], annotated, annotation: io && patch ? commitAnnotation(request, patch, m[2], io) : null, assetUrl: s.assetUrl });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      return send(res, 200, "text/html; charset=utf-8", io ? sendFromReviewBar(page) : page);
+    // md-viewer's renderers, for the review pages and agent files (review-lib.ts): a version's, which never changes,
+    // and the current version's entry points.
+    if ((m = path.match(/^\/review-lib\/([0-9a-f]+)\/(.+)$/))) {
+      const found = await reviewApi(stackViewer);
+      const file = found?.rev === m[1] ? reviewLibFile(found.dir, found.rev, m[2]) : undefined;
+      if (!file) throw new HttpError(404, "no such file");
+      // Read raw (?raw): as md-viewer reads it (highlight.js's scripts, its assets), not as a module.
+      const text = url.searchParams.has("raw") ? readFileSync(join(realpathSync(found!.dir), m[2]), "utf8") : file.text;
+      const buf = Buffer.from(text, "utf8");
+      res.writeHead(200, { "Content-Type": file.type, "Content-Length": buf.length, "Cache-Control": "public, max-age=31536000, immutable" });
+      return void res.end(req.method === "HEAD" ? undefined : buf);
     }
-    if ((m = path.match(/^\/requests\/([^/]+)\/stacks\/([^/]+)\/review$/))) {
-      const request = getRequest(decodeURIComponent(m[1]));
-      const id = decodeURIComponent(m[2]);
-      const stack = request.stacks[id];
-      if (!stack) {
-        throw new HttpError(404, `unknown stack: ${id}`);
-      }
-      const found = { request, stack };
-      const base = url.searchParams.get("base") ?? undefined;
-      if (base !== undefined && !isRevName(base)) {
-        throw new HttpError(400, `not a revision name: ${base}`);
-      }
-      let page: string;
-      try {
-        page = await buildStackReview({
-          repo: opts.config.firefoxRepo,
-          command: stackViewer,
-          request: found.request,
-          stack: found.stack,
-          base,
-          annotations: await annotationIo(found.request, req),
-          served: await served(found.request),
-        });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      return send(res, 200, "text/html; charset=utf-8", page);
+    if ((m = path.match(/^\/review-lib\/lib\/([\w-]+\.js)$/))) {
+      const found = await reviewApi(stackViewer);
+      const text = found && currentModule(found.dir, found.rev, m[1]);
+      if (!text) throw new HttpError(404, "no such module");
+      return send(res, 200, "text/javascript; charset=utf-8", text);
     }
-    if ((m = path.match(/^\/requests\/([^/]+)\/patches\/([^/]+)\/view$/))) {
-      const request = opts.state.getRequest(decodeURIComponent(m[1]));
-      const patch = request?.patches[decodeURIComponent(m[2])];
-      if (!request || !patch) {
-        throw new HttpError(404, "unknown patch");
-      }
-      let page: string;
-      try {
-        page = await buildPatchView({ repo: opts.config.firefoxRepo, command: stackViewer, request, patch, annotations: await annotationIo(request, req), served: await served(request) });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      return send(res, 200, "text/html; charset=utf-8", page);
+    // The review pages and agent files: a shell whose script (src/view/html/review-page.ts) renders their data, below.
+    if ((m = path.match(/^\/requests\/([^/]+)\/(?:stacks\/([^/]+)\/review|review\/([0-9a-f]{40})|patches\/([^/]+)\/view|pushes\/([^/]+)\/view|items\/([^/]+)\/(debug|file|files\/([a-z]+)))$/))) {
+      reviewTarget(m, url);
+      return send(res, 200, "text/html; charset=utf-8", readFileSync(join(import.meta.dirname, "review.html")));
     }
-    // A group's commits as its author's latest report has them: DEBUG ones waiting to go to try on top of the stack, or a
-    // fix not imported yet (it waits for your answer).
-    if ((m = path.match(/^\/requests\/([^/]+)\/items\/([^/]+)\/debug$/))) {
-      const request = opts.state.getRequest(decodeURIComponent(m[1]));
-      const item = request?.items[decodeURIComponent(m[2])];
-      const last = item?.lastReport;
-      const commits = (last?.report as { commits?: string[] } | undefined)?.commits ?? [];
-      if (!request || !last || commits.length === 0) {
-        throw new HttpError(404, "no DEBUG commits");
-      }
-      let page: string;
-      try {
-        page = await buildPushView({ repo: opts.config.firefoxRepo, command: stackViewer, cwd: request.jobs[last.job].cwd, commits: [...commits].reverse(), served: await served(request) });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      return send(res, 200, "text/html; charset=utf-8", page);
-    }
-    if ((m = path.match(/^\/requests\/([^/]+)\/pushes\/([^/]+)\/view$/))) {
-      const { dry, d } = pushDryRun(m[1], m[2]);
-      if (d.commits.length === 0) {
-        throw new HttpError(404, "this push carries no commits");
-      }
-      let page: string;
-      try {
-        page = await buildPushView({ repo: opts.config.firefoxRepo, command: stackViewer, cwd: dry.cwd, commits: d.commits, served: await served(getRequest(decodeURIComponent(m[1]))) });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      return send(res, 200, "text/html; charset=utf-8", page);
+    if ((m = path.match(/^\/api\/requests\/([^/]+)\/(?:stacks\/([^/]+)\/review|review\/([0-9a-f]{40})|patches\/([^/]+)\/view|pushes\/([^/]+)\/view|items\/([^/]+)\/(debug|file|files\/([a-z]+)))$/))) {
+      return send(res, 200, "application/json", JSON.stringify(await reviewData(m, url)));
     }
     if ((m = path.match(/^\/api\/requests\/([^/]+)\/pushes\/([^/]+)\/tasks$/))) {
       const { dry, d } = pushDryRun(m[1], m[2]);
@@ -838,50 +847,6 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
       const push = getRequest(decodeURIComponent(m[1])).pushes[decodeURIComponent(m[2])];
       const runs = push.rev ? await runsOf(push) : undefined;
       return send(res, 200, "application/json", JSON.stringify(buildPushTasks(d, pushCommits.get(dry.job)!, push.rev && runs ? { rev: push.rev, runs } : undefined)));
-    }
-    if ((m = path.match(/^\/requests\/([^/]+)\/items\/([^/]+)\/file$/))) {
-      const request = opts.state.getRequest(decodeURIComponent(m[1]));
-      const item = request?.items[decodeURIComponent(m[2])];
-      const rel = url.searchParams.get("path") ?? "";
-      const file = request && item && AGENT_PATH.test(rel) ? itemFilePath(request, item, rel, opts.config) : undefined;
-      if (!request || !item || !file) {
-        throw new HttpError(404, "no such file");
-      }
-      let page: string;
-      try {
-        page = await renderAgentFile({
-          mdViewer: opts.config.mdViewerCommand ?? viewerCommand(opts.config.stateDir, "md-viewer"),
-          diffViewer: opts.config.diffViewerCommand ?? viewerCommand(opts.config.stateDir, "diff-viewer"),
-          path: file,
-          title: `${rel}: ${item.group.tests.join(", ")}`,
-        });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      res.setHeader("Content-Security-Policy", AGENT_FILE_CSP);
-      return send(res, 200, "text/html; charset=utf-8", page);
-    }
-    if ((m = path.match(/^\/requests\/([^/]+)\/items\/([^/]+)\/files\/([a-z]+)$/))) {
-      const request = opts.state.getRequest(decodeURIComponent(m[1]));
-      const item = request?.items[decodeURIComponent(m[2])];
-      const which = m[3] as AgentFile;
-      const file = request && item && AGENT_FILES.includes(which) ? agentFilePath(request, item, which, opts.config) : undefined;
-      if (!request || !item || !file) {
-        throw new HttpError(404, "no such file");
-      }
-      let page: string;
-      try {
-        page = await renderAgentFile({
-          mdViewer: opts.config.mdViewerCommand ?? viewerCommand(opts.config.stateDir, "md-viewer"),
-          diffViewer: opts.config.diffViewerCommand ?? viewerCommand(opts.config.stateDir, "diff-viewer"),
-          path: file,
-          title: `${which}: ${item.group.tests.join(", ")}`,
-        });
-      } catch (e) {
-        throw new HttpError(502, errorMessage(e));
-      }
-      res.setHeader("Content-Security-Policy", AGENT_FILE_CSP);
-      return send(res, 200, "text/html; charset=utf-8", page);
     }
     const file = STATIC[path];
     if (file) {

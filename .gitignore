@@ -4,3 +4,4 @@
 node_modules/
 factory.config.json
 *~
+!test/fixtures/server/md-viewer/node_modules/

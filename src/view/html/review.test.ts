@@ -1,9 +1,10 @@
-// The script a review page with annotations gets, in a vm context with just enough of stack-viewer's page.
+// The review pages as the browser renders them, and the script a review page gets, in a vm context with just enough
+// of stack-viewer's page.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
-import { injectSendButton, sendFromReviewBar } from "./stack-review.ts";
-import type { Annotations } from "./review-annotations.ts";
+import { agentFileHtml, commitPageHtml, injectSendButton, sendFromReviewBar, stackPageHtml, type MdViewer } from "./review.ts";
+import type { Annotations } from "../../server/review-annotations.ts";
 
 const SHA = "a".repeat(40);
 
@@ -111,5 +112,43 @@ describe("a commit's frame", () => {
   it("makes md-viewer's floating Copy review the factory's Send, before </body>", () => {
     const page = sendFromReviewBar('<body><div id="mdv-review"><button class="mdv-review-copy">Copy review</button></div></body>');
     assert.match(page, /<script>[^]*\.mdv-review-copy[^]*data-action="send"[^]*Send comments to the factory[^]*<\/script><\/body>$/);
+  });
+});
+
+// md-viewer's renderers, saying what they were given.
+const mdv: MdViewer = {
+  buildStackShell: async (commits, o) => `<html><body><pre>${JSON.stringify({ commits, title: o.title, where: o.where, annotations: o.annotations, pages: commits.map((_, i) => o.pageUrl(i)), asset: o.assetUrl("x.css") })}</pre></body></html>`,
+  buildCommitPage: async (p, o) => `<html><body><div id="mdv-review"></div><pre>${JSON.stringify({ p, annotation: o.annotation, annotated: o.annotated, asset: o.assetUrl("x.css") })}</pre></body></html>`,
+  renderMarkdown: (source) => ({ html: `<h1>${source}</h1>`, title: source }),
+  buildDiffPage: async (source, o) => `<diff title="${o.title}">${source}</diff>`,
+  assetText: async (name) => `/* ${name} */`,
+};
+const given = (page: string) => JSON.parse(/<pre>(.*?)<\/pre>/.exec(page)![1]);
+
+describe("rendering", () => {
+  it("renders a stack's page with md-viewer, its commits' pages where the data says, with the factory's script when it has somewhere to send to", async () => {
+    const m = { title: "a..b", where: "/repo", commits: [{ sha: SHA }], pages: ["/requests/r-1/review/x?a=1"], assetRev: "abc", annotations: null };
+    const page = await stackPageHtml(mdv, m);
+    assert.deepEqual(given(page), { commits: [{ sha: SHA }], title: "a..b", where: "/repo", annotations: null, pages: ["/requests/r-1/review/x?a=1"], asset: "/review-assets/abc/x.css" });
+    assert.doesNotMatch(page, /ff-review-config/, "a push's: nothing to send");
+    const sending = await stackPageHtml(mdv, { ...m, send: { request: "r-1", stack: "root", shas: { [SHA]: "p-a" } } });
+    assert.match(sending, /<script type="application\/json" id="ff-review-config">\{"request":"r-1","stack":"root","shas":\{"a{40}":"p-a"\}\}<\/script><script src="\/send\.js"><\/script><script src="\/bug-watch\.js"><\/script><script>[^]*"mdv-action"[^]*<\/script><\/body>/);
+  });
+
+  it("renders a commit's page with its annotation, its Copy review the factory's Send when annotated for a patch", async () => {
+    const m = { sha: SHA, label: "aaaa", source: "s", versions: {}, annotated: true, annotation: { x: 1 }, sendBar: true, assetRev: "abc" };
+    const page = await commitPageHtml(mdv, m);
+    assert.deepEqual(given(page), { p: { sha: SHA, label: "aaaa", source: "s", versions: {} }, annotation: { x: 1 }, annotated: true, asset: "/review-assets/abc/x.css" });
+    assert.match(page, /mdv-review-copy/);
+    assert.doesNotMatch(await commitPageHtml(mdv, { ...m, sendBar: false }), /mdv-review-copy/);
+  });
+
+  it("renders an agent's Markdown file as md-viewer's standalone page, its patch as diff-viewer's", async () => {
+    const m = { kind: "markdown" as const, title: "evidence: t", file: "/home/me/wt/notes/evidence.md", home: "/home/me", text: "Why", assetRev: "abc" };
+    assert.equal(
+      await agentFileHtml(mdv, m),
+      `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Why — evidence.md</title>\n<style>\n/* style.css */</style>\n</head>\n<body>\n<div id="mdv-root" data-file="/home/me/wt/notes/evidence.md">\n<div class="mdv-path" title="/home/me/wt/notes/evidence.md"><span class="mdv-path-dir">~/wt/notes/</span>evidence.md</div>\n<article id="mdv-content">\n<h1>Why</h1>\n</article>\n</div>\n\n</body>\n</html>\n`,
+    );
+    assert.equal(await agentFileHtml(mdv, { ...m, kind: "diff", title: "widening: t", text: "--- a" }), '<diff title="widening: t">--- a</diff>');
   });
 });

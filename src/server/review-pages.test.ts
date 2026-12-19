@@ -4,7 +4,7 @@ import { reviewPages, type ReviewApi } from "./review-pages.ts";
 
 // md-viewer's API, counting what it is asked to read and build.
 function fakeApi() {
-  const calls = { read: [] as string[][], versions: 0, pages: 0 };
+  const calls = { read: [] as string[][], versions: 0 };
   const api: ReviewApi = {
     findStackRepository: (dir) => ({ root: dir, kind: "git" }),
     openStack: async (found) => ({ root: found.root, list: async () => [{ sha: "a".repeat(40), label: "aaaa" }, { sha: "b".repeat(40), label: "bbbb" }] }),
@@ -17,35 +17,27 @@ function fakeApi() {
       return [{}];
     },
     commitSummary: (p) => ({ sha: p.sha }),
-    buildStackShell: async (commits, o) => JSON.stringify({ commits, urls: commits.map((_, i) => o.pageUrl(i)), open: (o.annotations as { open?: string } | null)?.open }),
-    buildCommitPage: async (p, o) => {
-      calls.pages++;
-      return `${p.source} ${JSON.stringify(o.annotation)}`;
-    },
     assetText: async (name) => name,
   };
   return { api, calls };
 }
 
 describe("reviewPages", () => {
-  it("builds the stack page from the commits' sources, read once, with each commit's page at its own URL", async () => {
+  it("sums up a stack's commits from their sources, each read once", async () => {
     const { api, calls } = fakeApi();
     const pages = reviewPages(api);
-    const shell = () => pages.shell({ dir: "/repo", range: "x..y", title: "t", annotations: { open: "b".repeat(40), commits: {} }, pageUrl: (sha) => `/page/${sha[0]}`, assetUrl: (n) => n });
-    const first = JSON.parse((await shell()).html);
-    assert.deepEqual(first.urls, ["/page/a", "/page/b"]);
-    assert.equal(first.open, "b".repeat(40));
-    await shell();
+    const stack = () => pages.stack({ dir: "/repo", range: "x..y" });
+    assert.deepEqual(await stack(), { where: "/repo", commits: [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }], shas: ["a".repeat(40), "b".repeat(40)] });
+    await stack();
     assert.deepEqual(calls.read, [["a", "b"]], "a sha's source is read once");
   });
 
-  it("builds a commit's page once per annotation", async () => {
+  it("reads a commit's source and its files' versions once", async () => {
     const { api, calls } = fakeApi();
     const pages = reviewPages(api);
-    const page = (annotation: unknown) => pages.page({ dir: "/repo", sha: "a".repeat(40), annotated: true, annotation, assetUrl: (n) => n });
-    assert.equal(await page({ x: 1 }), 'source of a {"x":1}');
-    await page({ x: 1 });
-    assert.equal(await page({ x: 2 }), 'source of a {"x":2}', "a new annotation, a new page");
-    assert.deepEqual([calls.pages, calls.versions], [2, 1]);
+    const commit = () => pages.commit({ dir: "/repo", sha: "a".repeat(40) });
+    assert.deepEqual(await commit(), { sha: "a".repeat(40), label: "a".repeat(12), source: "source of a", versions: {} });
+    await commit();
+    assert.deepEqual([calls.read, calls.versions], [[["a"]], 1]);
   });
 });

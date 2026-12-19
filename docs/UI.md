@@ -69,9 +69,16 @@ and the pages their links open (stack review, patch and push views, an item's fi
 - **The server** sends JSON (`docs/API.md`, checked by `src/server/api-doc.test.ts`): `GET /api/requests` (the
   overview: summaries in order, each with its model's version, the strip, what's on try), a request's model, a
   patch's and a push's extras (interdiffs, findings, since diffs, a push's analysis), an agent's activity, a push's
-  tasks, the feedback. Its only HTML is the page's shell (`src/server/shell.html`), the review pages and agent files
-  the viewers render (stack-viewer, md-viewer, diff-viewer: their own pages, linked from the page, not part of it),
-  and its static files. `/events` says which request changed (`changed`) and its model's new version (`model`).
+  tasks, the feedback, the review pages' and agent files' data. Its only HTML is the page's shell
+  (`src/server/shell.html`) and the review pages' (`src/server/review.html`). `/events` says which request changed
+  (`changed`) and its model's new version (`model`).
+- **Review pages and agent files** (a stack's review, a commit's, a patch's, a push's, an item's DEBUG commits, an
+  agent's file): their own pages, linked from the page. The server reads their data with md-viewer's API
+  (`stack-review.ts`, `review-pages.ts`, `agent-files.ts`); `html/review-page.ts` renders it in the browser with
+  md-viewer's own renderers (served by `review-lib.ts`, its Node built-ins stood in for by `html/node-shims.ts`) and
+  the factory's part (`html/review.ts`: what sends comments, approvals, bug numbers). A review page is in place
+  before its load event (md-viewer's stack page listens to a commit's frame once it loaded): its data is read
+  synchronously. An agent's file shows in a sandboxed frame: it can hold the agent's raw HTML.
 - **Models** (`src/view/model/`): pure, I/O only through `ModelEnv` (`env.ts`); `common.ts` the state helpers they
   share. `request.ts` builds a request's (`summary`, `sections`, `rows`, `bodies`, `pushes`, `testPlans`…);
   `overview.ts` the strip and "On try now"; `activity.ts`, `tasks.ts`, `feedback.ts` theirs.

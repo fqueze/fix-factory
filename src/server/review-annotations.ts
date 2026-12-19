@@ -1,8 +1,8 @@
-// The annotations file stack-viewer gets with --annotations (the contract is md-viewer's README): for each commit of
-// the page, its review status, what you can do on it (approve, give its bug's number), its bug to file linked from its
-// title, its test plan, and the comments made on it before: yours, its Phabricator reviewers' (with the factory's
-// draft replies) and the critical reviews' findings. An earlier comment was made on an earlier version of the patch:
-// its line is carried to this version through the diff between the two, and it's outdated when that line changed.
+// A review page's annotations (the contract is md-viewer's README): for each commit of the page, its review status,
+// what you can do on it (approve, give its bug's number), its bug to file linked from its title, its test plan, and
+// the comments made on it before: yours, its Phabricator reviewers' (with the factory's draft replies) and the
+// critical reviews' findings. An earlier comment was made on an earlier version of the patch: its line is carried to
+// this version through the diff between the two, and it's outdated when that line changed.
 import { spawnSync } from "node:child_process";
 import { REVIEW_STATUS_LABELS, REVIEW_STATUS_TOOLTIPS, reviewStatus, type Fingerprint } from "../state/approval.ts";
 import { patchFindings } from "../state/findings.ts";
@@ -11,6 +11,7 @@ import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
 import { descriptionLeftOut, hasBug, scoped } from "../view/model/common.ts";
 import { bugUrl, phabUrl } from "../view/html/links.ts";
+import { SEND_LABEL } from "../view/html/review.ts";
 import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "../view/html/remarkup.ts";
 
 export interface AnnotationComment {
@@ -29,7 +30,7 @@ export interface AnnotationComment {
   responses: ReviewResponse["response"][];
 }
 
-export const SEND_LABEL = "Send comments to the factory";
+export { SEND_LABEL };
 
 export interface CommitAnnotation {
   draftKey: string; // what stack-viewer keeps your drafts under: the patch, whatever its sha

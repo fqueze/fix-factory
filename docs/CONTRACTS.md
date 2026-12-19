@@ -87,10 +87,11 @@ cache/artifacts/<taskId>/...      # downloaded try logs and profiles; gone a day
   (bugs assigned to `bugzillaEmail` created since the oldest, shared for 15 s) and matches: same summary, else one
   draft and one new bug. The page sends each match as the bug box does (`set-bug`) and says it in a notice where you
   can give the right number.
-- **Review pages** (`src/server/stack-review.ts`): when the stack-viewer's `--help` mentions `--annotations` (asked
-  every 10 min), the page gets an annotations file (`src/server/review-annotations.ts`, the contract in md-viewer's
-  README) and a script that sends `approve`, `set-bug` and `review-send` (new comments with `id`, `anchor`, `sha`;
-  `responses` to earlier comments). Otherwise the older script sends `stack-comments` / `comment-fix`. Comment ids:
+- **Review pages** (`src/server/stack-review.ts`): the server reads their data with md-viewer's API (the
+  stack-viewer's `lib/api.js`: commits, sources, files' versions) and annotations (`src/server/review-annotations.ts`,
+  the contract in md-viewer's README); the page renders them in the browser with md-viewer's renderers
+  (`src/view/html/review.ts`, `src/server/review-lib.ts`), with a script that sends `approve`, `set-bug` and
+  `review-send` (new comments with `id`, `anchor`, `sha`; `responses` to earlier comments). Comment ids:
   yours `c-…` (stack-viewer's; derived from the event's key and text for `comment-sent` events without one, `-<n>`
   per entry of their text), Phabricator inline comments `phab-<id>`, critical review findings `f-<job>-<index>`.
   `review-send` records `comment-sent` (with `anchor`, `sha`, and on a section the `lines` it was on) and
