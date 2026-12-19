@@ -22,7 +22,8 @@ Common to all:
 The page's shell (`src/server/shell.html`, with the server's boot id): its script fetches the overview and renders it.
 
 ### GET /requests/<id>
-The same shell; the page opens `<id>` (its own URL). 404 for an unknown request.
+The same shell; the page shows that request alone, open (`GET /api/requests/<id>/model` and its `model` events, no
+overview), with a link to `/`. 404 for an unknown request.
 
 ### GET /feedback
 The same shell; the page renders the agents' feedback (`GET /api/feedback`, with this page's query).

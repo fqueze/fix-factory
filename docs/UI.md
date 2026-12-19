@@ -60,7 +60,7 @@ every request but GETs to the page's server (no command is ever sent), and write
 and screenshot (`<name>.png`); `--warm` runs every scenario once before saving (the old server showed a patch's diff
 stat only from its second render). Scenarios run in 32 headless Firefoxes at once (`--workers N`), each with its own
 profile; a page is settled once no fetch is in flight and its DOM stayed unchanged for 150 ms. A full capture with
-`--warm` takes a little over a minute. The baseline matches a second capture of itself exactly. Scenarios: the overview, each feedback page, and for a dozen requests their page as it
+`--warm` takes a little over a minute. The baseline matches a second capture of itself exactly. Scenarios: the overview, each feedback page, and for a dozen requests the page with it open (`/#r%20<id>`) as it
 first shows, with every fold opened, with the test plans panel open, with the Push to try… and Revise… boxes open,
 and the pages their links open (stack review, patch and push views, an item's files).
 
@@ -99,7 +99,9 @@ and the pages their links open (stack review, patch and push views, an item's fi
   fetched first (`data-loading` meanwhile), each rendered alone into its place once it arrives. Closing a fold renders
   nothing. A link to a request (`/requests/<id>`: a try push's test "left to" another request, "moved to", "sent to",
   "On try now") whose box is on the page opens it there, its body rendered first, and scrolls to it (or to the row
-  its hash names) rather than loading its page. `client.js` keeps what you opened (the
+  its hash names) rather than loading its page. A request's own page (`/requests/<id>`) shows its box alone, open,
+  and a link to `/`: it fetches that request's model only, applies its `model` events, and ignores the other
+  requests' events (no overview fetched, nothing rendered). `client.js` keeps what you opened (the
   URL's hash; `window.factoryOpened`), passes the server's events on (`factory:changed`, `factory:model`,
   `factory:resync`) and handles your clicks (forms, copy, menus, moz-phab runs, presence).
 - **The CLI** (`src/cli/ui.ts`, `docs/CLI.md`): the same models as text. Its cache (`~/.cache/fix-factory/ui`) is

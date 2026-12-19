@@ -193,7 +193,7 @@
     });
   };
   // A request's own page has it open.
-  var ownRequest = /^\/requests\/([^/]+)/.exec(location.pathname);
+  var ownRequest = /^\/requests\/([^/]+)$/.exec(location.pathname);
   if (ownRequest) opened.add("r " + decodeURIComponent(ownRequest[1]));
   // A bug's label you're filing stays a field to paste its number in, in what the page rendered since.
   document.addEventListener("factory:morphed", function () {
@@ -583,7 +583,10 @@
       document.dispatchEvent(new CustomEvent("factory:model", { detail: JSON.parse(event.data) }));
     });
     source.addEventListener("changed", function (event) {
-      document.dispatchEvent(new CustomEvent("factory:changed", { detail: JSON.parse(event.data) }));
+      var request = JSON.parse(event.data);
+      // A request's own page shows nothing of the others.
+      if (ownRequest && request !== decodeURIComponent(ownRequest[1])) return;
+      document.dispatchEvent(new CustomEvent("factory:changed", { detail: request }));
       // What it put on the page may hold buttons you clicked that haven't run yet.
       refreshPending();
     });

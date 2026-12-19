@@ -448,7 +448,8 @@ function requestScenarios(
   id: string,
   add: (s: Scenario) => void,
 ): void {
-  const path = `/requests/${encodeURIComponent(id)}`;
+  // The full page with that request open (its own page, /requests/<id>, shows it alone, without the others).
+  const path = `/#${encodeURIComponent(`r ${id}`)}`;
   const root = `[data-request="${id}"]`;
   add({ name: `req-${short}-first`, path, root });
   // The pages its links open: the first of each kind.

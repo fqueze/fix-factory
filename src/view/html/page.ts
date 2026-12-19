@@ -4,6 +4,7 @@
 // try push's jobs). When the server says something changed (/events, passed on by client.js), what changed is fetched
 // again and rendered, and morphed in: only the parts whose rendering changed (parts.ts), what you opened, typed or
 // scrolled staying as it is (morph.ts). client.js keeps what you opened (factoryOpened) and handles your clicks.
+// A request's own page (/requests/<id>) shows that request alone, open: its model, and its updates only.
 import { html, raw, type Html } from "./html.ts";
 import { morph, morphChildren } from "./morph.ts";
 import { collect, part, reuse, unmark } from "./parts.ts";
@@ -41,7 +42,12 @@ declare global {
   }
 }
 
-let overview: OverviewData | undefined;
+let overview: OverviewData | undefined; // not on a request's own page
+// On a request's own page (/requests/<id>): that request, alone. Its model is all the page reads, and only its updates
+// render anything.
+const ownPath = /^\/requests\/([^/]+)$/.exec(location.pathname);
+const own = ownPath ? decodeURIComponent(ownPath[1]) : undefined;
+let ownProfilerOrigin = "";
 const models = new Map<string, { version: string; model: RequestModel }>();
 // What folds read when they open, by what they're read from (their contents don't change for that key).
 const extras = new Map<string, PatchExtras | PushExtras | null>(); // null: on its way
@@ -56,7 +62,7 @@ let shownParts = new Map<string, string | null>(); // what the page shows, per p
 const lazies = new Map<string, () => Html>();
 
 const opened = (request: string, fold?: string) => window.factoryOpened(request, fold);
-const viewEnv = (): ViewEnv => ({ now: Date.now(), profilerOrigin: overview?.profilerOrigin ?? "", baseUrl: location.origin });
+const viewEnv = (): ViewEnv => ({ now: Date.now(), profilerOrigin: overview?.profilerOrigin ?? ownProfilerOrigin, baseUrl: location.origin });
 const api = (id: string) => `/api/requests/${encodeURIComponent(id)}`;
 
 async function getJson<T>(url: string): Promise<T> {
@@ -96,6 +102,7 @@ function fetchModel(id: string): void {
   oneAtATime(`m ${id}`, () =>
     getJson<{ version: string; profilerOrigin: string; model: RequestModel }>(`${api(id)}/model`).then((b) => {
       models.set(id, { version: b.version, model: b.model });
+      if (id === own) ownProfilerOrigin = b.profilerOrigin;
       schedule();
     }),
   );
@@ -114,7 +121,7 @@ function summaryOf(id: string): RequestSummary {
 // Whether a request's body is on the page: an opened one's, or one a link in the strip goes to (reveal).
 const revealed = new Set<string>();
 function wantsBody(id: string): boolean {
-  return opened(id) || revealed.has(id);
+  return id === own || opened(id) || revealed.has(id);
 }
 
 // Rendering
@@ -130,6 +137,7 @@ function schedule(): void {
 }
 
 function show(): void {
+  if (own !== undefined) return showOwn(own);
   if (!overview) return;
   const env = viewEnv();
   const o = overview;
@@ -141,6 +149,23 @@ function show(): void {
   const header = document.querySelector("header")!;
   if (!header.firstElementChild) header.innerHTML = headerHtml(raw(unmark(strip.value.value, () => false))).value;
   else morph(document.getElementById("strip")!, fragment(unmark(strip.value.value, unchanged)).firstElementChild!, keep);
+  morphMain(main, parts);
+}
+
+// A request's own page: a link to the others, and its box.
+function showOwn(id: string): void {
+  const m = models.get(id);
+  if (!m) return;
+  const header = document.querySelector("header")!;
+  if (!header.firstElementChild) header.innerHTML = headerHtml(html`<a class="all-requests" href="/">All requests</a>`).value;
+  document.title = `${m.model.summary.name} · Fix factory`;
+  const { value, parts } = collect(() => box(id));
+  morphMain(value, parts);
+}
+
+// The page's main part morphed into what's rendered, the parts that didn't change stubs.
+function morphMain(main: Html, parts: Map<string, string | null>): void {
+  const unchanged = (key: string, marked: string) => parts.get(key) === marked && shownParts.get(key) === marked;
   const live = document.getElementById("main")!;
   morphChildren(live, fragment(withOpened(unmark(main.value, unchanged))), keep);
   shownParts = parts;
@@ -370,7 +395,7 @@ const overviewPage = location.pathname !== "/feedback";
 
 let changes: { again: boolean } | undefined;
 document.addEventListener("factory:changed", () => {
-  if (!overviewPage) return;
+  if (!overviewPage || own !== undefined) return;
   // Changes come in bursts: the overview at once, then once a second at most.
   if (changes) {
     changes.again = true;
@@ -402,7 +427,10 @@ document.addEventListener("factory:model", (e) => {
   } else changedModel(request);
 });
 // After a reconnection: what was missed.
-document.addEventListener("factory:resync", () => overviewPage && oneAtATime("overview", fetchOverview));
+document.addEventListener("factory:resync", () => {
+  if (own !== undefined) fetchModel(own);
+  else if (overviewPage) oneAtATime("overview", fetchOverview);
+});
 // You opened or closed a request or a fold. A request opened gets its body; a fold opened its contents, and the
 // conversation or the try jobs it shows, rendered on their own. What you close stays as it is (out of sight).
 document.addEventListener("factory:opened", (e) => {
@@ -507,6 +535,10 @@ async function showFeedback(): Promise<void> {
 document.addEventListener("DOMContentLoaded", () => {
   if (!overviewPage) {
     void showFeedback();
+    return;
+  }
+  if (own !== undefined) {
+    fetchModel(own);
     return;
   }
   void fetchOverview().then(() => {
