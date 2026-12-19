@@ -22,6 +22,11 @@ function add(parts: Map<string, string | null>, key: string, value: string | nul
   parts.set(key, parts.has(key) && parts.get(key) !== value ? null : value);
 }
 
+// Parts a render collected before, as it collected them: for a rendering kept from then.
+export function reuse(parts: Map<string, string | null>): void {
+  if (current) for (const [k, v] of parts) add(current, k, v);
+}
+
 const START = "\u0001";
 const KEY_END = "\u0002";
 const END = "\u0003";

@@ -201,10 +201,9 @@ describe("overview", () => {
     assert.equal(renderRecentPushes([{ ...r, step: "done" as const }]), null);
   });
 
-  it("renders collapsed active requests with their rows, queued and finished ones without", () => {
-    const active = page.slice(page.indexOf("<h2>Active"), page.indexOf("<h2>", page.indexOf("<h2>Active") + 1));
-    assert.match(active, /<details class="req[^"]*"[^>]*data-section="active">[^]*?class="rbody">/);
-    assert.match(page, /data-section="(finished|queued)"[^>]*>[^]*?<div class="rbody" data-lazy>/);
+  it("renders collapsed requests without their rows, active ones too", () => {
+    assert.doesNotMatch(page, /class="rbody">/);
+    assert.match(page, /data-section="active"[^>]*>[^]*?<div class="rbody" data-lazy>/);
   });
 });
 

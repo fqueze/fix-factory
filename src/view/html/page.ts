@@ -4,9 +4,9 @@
 // try push's jobs). When the server says something changed (/events, passed on by client.js), what changed is fetched
 // again and rendered, and morphed in: only the parts whose rendering changed (parts.ts), what you opened, typed or
 // scrolled staying as it is (morph.ts). client.js keeps what you opened (factoryOpened) and handles your clicks.
-import { raw, type Html } from "./html.ts";
+import { html, raw, type Html } from "./html.ts";
 import { morph, morphChildren } from "./morph.ts";
-import { collect, part, unmark } from "./parts.ts";
+import { collect, part, reuse, unmark } from "./parts.ts";
 import { requestBox, requestBody, type RequestEnv } from "./request.ts";
 import { headerHtml, mainHtml, stripHtml } from "./overview.ts";
 import { needsExtras } from "./bodies.ts";
@@ -47,9 +47,12 @@ const extras = new Map<string, PatchExtras | PushExtras | null>(); // null: on i
 const activities = new Map<string, { text: string; model: ActivityModel } | null>(); // by request + job
 const tasks = new Map<string, PushTasks | string | null>(); // by request + push; a string: why it couldn't be read
 // A request's box as last rendered, with its parts, and what it was rendered from.
+// A part of it rendered on its own since (a fold opened, what it reads arrived) leaves it out of date: rendered again.
 const boxes = new Map<string, { from: string; html: Html; parts: Map<string, string | null> }>();
-const stamps = new Map<string, number>(); // per request, bumped when something it reads arrived
-let shownParts = new Map<string, string | null>(); // what the page shows, per part
+let shownParts = new Map<string, string | null>(); // what the page shows, per part; null: out of date
+// A closed fold's contents, by request and fold: rendered into its placeholder once it opens (or once what they read
+// arrives), as the render that left it closed would have.
+const lazies = new Map<string, () => Html>();
 
 const opened = (request: string, fold?: string) => window.factoryOpened(request, fold);
 const viewEnv = (): ViewEnv => ({ now: Date.now(), profilerOrigin: overview?.profilerOrigin ?? "", baseUrl: location.origin });
@@ -59,11 +62,6 @@ async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url, { headers: { Accept: "application/json" } });
   if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText);
   return (await r.json()) as T;
-}
-
-function bump(id: string): void {
-  stamps.set(id, (stamps.get(id) ?? 0) + 1);
-  schedule();
 }
 
 // One fetch at a time per key, and one more after it if it was asked for again meanwhile: a busy server answers slower
@@ -88,7 +86,7 @@ function fetchOverview(): Promise<void> {
   return getJson<OverviewData>("/api/requests").then((o) => {
     overview = o;
     // A model whose version moved without its event reaching us (a reconnection): fetched again.
-    for (const [id, m] of models) if (o.requests[id] && o.requests[id].version !== m.version) fetchModel(id);
+    for (const [id, m] of models) if (o.requests[id] && o.requests[id].version !== m.version) changedModel(id);
     schedule();
   });
 }
@@ -102,13 +100,20 @@ function fetchModel(id: string): void {
   );
 }
 
+// A model that changed: fetched again if its body is on the page, else forgotten (fetched once it opens).
+function changedModel(id: string): void {
+  if (wantsBody(id)) fetchModel(id);
+  else models.delete(id);
+}
+
 function summaryOf(id: string): RequestSummary {
   return models.get(id)?.model.summary ?? overview!.requests[id].summary;
 }
 
-// Whether a request's body is on the page: an active one's (its rows are what the page links to), an opened one's.
+// Whether a request's body is on the page: an opened one's, or one a link in the strip goes to (reveal).
+const revealed = new Set<string>();
 function wantsBody(id: string): boolean {
-  return opened(id) || summaryOf(id).section === "active";
+  return opened(id) || revealed.has(id);
 }
 
 // Rendering
@@ -158,35 +163,31 @@ function keep(live: Element, fresh: Element): boolean {
   return fresh.hasAttribute("data-stub") && live.getAttribute("data-view") === fresh.getAttribute("data-view");
 }
 
-// A request's box: rendered again only when what it shows changed (its model, what you opened in it, what its folds
-// read), its parts then compared one by one.
+// A request's box: rendered again only when what it shows changed (its model, whether it's open, something in it
+// rendered alone since), its parts then compared one by one.
 function box(id: string): Html {
   const s = summaryOf(id);
   const open = opened(id);
   const m = wantsBody(id) ? models.get(id) : undefined;
   if (wantsBody(id) && !m) fetchModel(id);
-  const from = JSON.stringify([m?.version ?? overview!.requests[id].version, open, m ? openedIn(id) : null, stamps.get(id) ?? 0]);
+  const from = JSON.stringify([m?.version ?? overview!.requests[id].version, open, m !== undefined]);
   let b = boxes.get(id);
   if (b?.from !== from) {
     const r = collect(() => part(`req:${id}`, requestBox(s, m ? requestBody(m.model, requestEnv(id, m.model)) : undefined, viewEnv(), open)));
     boxes.set(id, (b = { from, html: r.value, parts: r.parts }));
   } else {
     // Its parts, as the render that made it collected them.
-    collect(() => b!.parts.forEach((v, k) => v !== null && part(k, raw(v))));
+    reuse(b.parts);
   }
   return b.html;
 }
 
-function openedIn(id: string): string {
-  return window.factoryOpenedIn(id).sort().join(",");
-}
-
 // The folds you opened come open, the long diffs you showed whole shown: what a new element on the page comes as (morph
 // leaves those already there as they are).
-function withOpened(text: string): string {
-  // The request each fold is in: the last box started before it.
+function withOpened(text: string, request?: string): string {
+  // The request each fold is in: the last box started before it (request, in a part of one).
   const boxes = [...text.matchAll(/<details class="req[^"]*" id="req-[^"]*" data-view="req:([^"]*)"/g)].map((m) => ({ at: m.index, id: unescape(m[1]) }));
-  const requestAt = (at: number) => boxes.findLast((b) => b.at < at)?.id;
+  const requestAt = (at: number) => boxes.findLast((b) => b.at < at)?.id ?? request;
   return text
     .replace(/<details\b[^>]*\bdata-fold="([^"]*)"[^>]*>/g, (tag, fold: string, at: number) => {
       const id = requestAt(at);
@@ -210,30 +211,31 @@ function requestEnv(id: string, m: RequestModel): RequestEnv {
     waiting = true;
     if (got === undefined) {
       extras.set(key, null);
-      getJson<T>(url).then(
-        (x) => {
-          extras.set(key, x as PatchExtras | PushExtras);
-          bump(id);
-        },
-        () => {
-          extras.set(key, empty as PatchExtras | PushExtras);
-          bump(id);
-        },
-      );
+      const arrived = (x: T) => {
+        extras.set(key, x as PatchExtras | PushExtras);
+        fillLoading(id);
+      };
+      getJson<T>(url).then(arrived, () => arrived(empty));
     }
     return empty;
   };
+  const lazy = (fold: string, content: () => Html): Html => {
+    if (!opened(id, fold)) {
+      lazies.set(`${id} ${fold}`, () => lazy(fold, content));
+      return lazyBox();
+    }
+    const outer = waiting;
+    waiting = false;
+    const h = content();
+    const loading = waiting;
+    waiting = outer;
+    if (!loading) return h;
+    lazies.set(`${id} ${fold}`, () => lazy(fold, content));
+    return lazyBox(true);
+  };
   return {
     ...viewEnv(),
-    lazy: (fold, content) => {
-      if (!opened(id, fold)) return lazyBox();
-      const outer = waiting;
-      waiting = false;
-      const h = content();
-      const loading = waiting;
-      waiting = outer;
-      return loading ? lazyBox(true) : h;
-    },
+    lazy,
     folded: (fold) => opened(id, fold),
     extras: {
       patch: (p) => {
@@ -249,15 +251,89 @@ function requestEnv(id: string, m: RequestModel): RequestEnv {
       if (!opened(id, `job-${job}`)) return undefined;
       const a = activities.get(`${id} ${job}`);
       if (a === undefined) loadActivity(id, job);
-      return a ? activityHtml(id, job, a.model, Date.now()) : undefined;
+      return a ? activityOf(id, job) : undefined;
     },
     tasks: (push) => {
       if (!opened(id, `push-${push}`)) return undefined;
       const t = tasks.get(`${id} ${push}`);
       if (t === undefined) loadTasks(id, push);
-      return typeof t === "string" ? raw(escapeHtml(`Couldn't load the jobs (${t}): reopen to try again.`)) : t ? pushTasksHtml(t) : undefined;
+      return t === null ? undefined : tasksOf(id, push);
     },
   };
+}
+
+function activityOf(id: string, job: string): Html {
+  return activityHtml(id, job, activities.get(`${id} ${job}`)!.model, Date.now());
+}
+
+function tasksOf(id: string, push: string): Html {
+  const t = tasks.get(`${id} ${push}`)!;
+  return typeof t === "string" ? raw(escapeHtml(`Couldn't load the jobs (${t}): reopen to try again.`)) : pushTasksHtml(t);
+}
+
+// Rendering a fold on its own
+
+function requestElement(id: string): Element | null {
+  return document.querySelector(`details.req[data-request="${CSS.escape(id)}"]`);
+}
+
+// The folds of a request with that name.
+function foldsOf(id: string, fold: string): Element[] {
+  return Array.from(requestElement(id)?.querySelectorAll(`details[data-fold="${CSS.escape(fold)}"]`) ?? []);
+}
+
+// A closed fold's placeholder (not one of a fold inside it), when it has one.
+function placeholderOf(d: Element): Element | undefined {
+  return Array.from(d.querySelectorAll(".lazy")).find((l) => l.parentElement!.closest("details[data-fold]") === d);
+}
+
+// html, with its parts, put on the page by put; what it's in then out of date (rendered again on the next render).
+function shown(id: string, at: Element, h: () => Html, put: (text: string) => void): void {
+  const r = collect(h);
+  put(withOpened(unmark(r.value.value, () => false), id));
+  for (const [k, v] of r.parts) shownParts.set(k, v);
+  for (let p = at.parentElement?.closest("[data-view]"); p; p = p.parentElement?.closest("[data-view]")) shownParts.set(p.getAttribute("data-view")!, null);
+  const b = boxes.get(id);
+  if (b) b.from = "";
+  document.dispatchEvent(new CustomEvent("factory:morphed"));
+}
+
+// An open fold's placeholder filled with its contents. False when it has none.
+function fill(id: string, d: Element): boolean {
+  const placeholder = placeholderOf(d);
+  const render = lazies.get(`${id} ${(d as HTMLElement).dataset.fold}`);
+  if (!placeholder || !render || !(d as HTMLDetailsElement).open) return false;
+  shown(id, placeholder, render, (text) => placeholder.replaceWith(fragment(text)));
+  return true;
+}
+
+function outOfDate(id: string): void {
+  const b = boxes.get(id);
+  if (b) b.from = "";
+  schedule();
+}
+
+// What open folds wait for arrived: those still loading rendered.
+function fillLoading(id: string): void {
+  const loading = Array.from(requestElement(id)?.querySelectorAll(".lazy[data-loading]") ?? []);
+  for (const l of loading) if (l.isConnected) fill(id, l.parentElement!.closest("details[data-fold]")!);
+  if (!loading.length) outOfDate(id);
+}
+
+// An agent's conversation, in its open job lines.
+function showActivity(id: string, job: string): void {
+  for (const d of foldsOf(id, `job-${job}`)) {
+    const live = d.querySelector(":scope > .activity");
+    if (live && (d as HTMLDetailsElement).open) shown(id, live, () => html`<div class="activity">${activityOf(id, job)}</div>`, (text) => morph(live, fragment(text).firstElementChild!, keep));
+  }
+}
+
+// A try push's jobs, in its open rows.
+function showTasks(id: string, push: string): void {
+  for (const d of foldsOf(id, `push-${push}`)) {
+    const live = d.querySelector(".ptasks");
+    if (live && (d as HTMLDetailsElement).open) shown(id, live, () => html`<div class="ptasks">${tasksOf(id, push)}</div>`, (text) => morph(live, fragment(text).firstElementChild!, keep));
+  }
 }
 
 // An agent's conversation: read when its job line opens, then again while it runs and stays open.
@@ -270,7 +346,7 @@ function loadActivity(id: string, job: string): void {
     const text = await r.text();
     if (activities.get(key)?.text === text) return;
     activities.set(key, { text, model: JSON.parse(text) as ActivityModel });
-    bump(id);
+    showActivity(id, job);
   });
 }
 setInterval(() => {
@@ -288,11 +364,11 @@ function loadTasks(id: string, push: string): void {
   getJson<PushTasks>(`${api(id)}/pushes/${encodeURIComponent(push)}/tasks`).then(
     (t) => {
       tasks.set(key, t);
-      bump(id);
+      showTasks(id, push);
     },
     (e: Error) => {
       tasks.set(key, e.message);
-      bump(id);
+      showTasks(id, push);
     },
   );
 }
@@ -312,19 +388,59 @@ document.addEventListener("factory:changed", () => {
 });
 document.addEventListener("factory:model", (e) => {
   const { request, version } = (e as CustomEvent<{ request: string; version: string }>).detail;
-  if (models.has(request) && models.get(request)!.version !== version) fetchModel(request);
+  if (models.has(request) && models.get(request)!.version !== version) changedModel(request);
 });
 // After a reconnection: what was missed.
 document.addEventListener("factory:resync", () => overviewPage && oneAtATime("overview", fetchOverview));
-// You opened or closed a request or a fold: its contents are rendered, or not any more.
+// You opened or closed a request or a fold. A request opened gets its body; a fold opened its contents, and the
+// conversation or the try jobs it shows, rendered on their own. What you close stays as it is (out of sight).
 document.addEventListener("factory:opened", (e) => {
   const { request, fold } = (e as CustomEvent<{ request: string; fold?: string }>).detail;
-  if (fold?.startsWith("push-")) {
-    const t = tasks.get(`${request} ${fold.slice(5)}`);
-    if (typeof t === "string") tasks.delete(`${request} ${fold.slice(5)}`);
+  if (fold === undefined) {
+    if (opened(request) && requestElement(request)?.querySelector(":scope > .rbody[data-lazy]")) schedule();
+    return;
   }
-  schedule();
+  if (!opened(request, fold)) return;
+  for (const d of foldsOf(request, fold)) fill(request, d);
+  if (fold.startsWith("job-")) {
+    const job = fold.slice(4);
+    if (activities.get(`${request} ${job}`)) showActivity(request, job);
+    else loadActivity(request, job);
+  } else if (fold.startsWith("push-") && foldsOf(request, fold).some((d) => d.querySelector(".ptasks"))) {
+    const push = fold.slice(5);
+    const t = tasks.get(`${request} ${push}`);
+    if (t === undefined || typeof t === "string") loadTasks(request, push);
+    else if (t) showTasks(request, push);
+  }
 });
+
+// A link of the strip to a row of a request whose body isn't on the page: its body rendered first (client.js then
+// opens the folds it's in and scrolls to it).
+document.addEventListener(
+  "click",
+  (event) => {
+    const a = (event.target as Element).closest?.<HTMLAnchorElement>('header a[href^="#"]');
+    const target = a && decodeURIComponent(a.hash.slice(1));
+    if (!target || !overview || document.getElementById(target)) return;
+    const s = overview.strip;
+    const line = [...s.agents, ...s.builds, ...s.counted.landable, ...s.counted.working].find((l) => l.target === target);
+    if (!line) return;
+    revealed.add(line.in);
+    const m = models.get(line.in);
+    if (m) {
+      show();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    void getJson<{ version: string; model: RequestModel }>(`${api(line.in)}/model`).then((b) => {
+      models.set(line.in, { version: b.version, model: b.model });
+      show();
+      a.click();
+    });
+  },
+  true,
+);
 
 // The feedback page
 

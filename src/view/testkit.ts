@@ -5,7 +5,7 @@ import { html, raw, type Html } from "./html/html.ts";
 import type { ModelEnv } from "./model/env.ts";
 import type { ViewEnv } from "./html/env.ts";
 import { buildRequestModel } from "./model/request.ts";
-import { renderScope, scoped, sectionOf } from "./model/common.ts";
+import { renderScope, scoped } from "./model/common.ts";
 import { requestBox, requestBody, type RequestEnv } from "./html/request.ts";
 import { lazyBox } from "./html/controls.ts";
 import { needsExtras } from "./html/bodies.ts";
@@ -27,7 +27,7 @@ export interface TestEnv extends ModelEnv, ViewEnv {
   commitDiff?: (sha: string) => string | undefined;
 }
 
-// Its box; its body when opened or active. Without the keys of its parts (data-view), which tests don't name.
+// Its box; its body when opened. Without the keys of its parts (data-view), which tests don't name.
 export function renderRequest(r: RequestState, env: TestEnv, open = env.open?.includes(r.id) ?? false): Html {
   return renderScope(() => {
     const m = scoped(r, "model", () => buildRequestModel(r, env));
@@ -45,7 +45,7 @@ export function renderRequest(r: RequestState, env: TestEnv, open = env.open?.in
         push: (p) => pushExtras(r, m.pushes[p], env),
       },
     };
-    const body = open || sectionOf(r) === "active" ? opened(requestBody(m, renv), folds) : undefined;
+    const body = open ? opened(requestBody(m, renv), folds) : undefined;
     return raw(requestBox(m.summary, body, env, open).value.replace(/ data-view="[^"]*"/g, ""));
   });
 }

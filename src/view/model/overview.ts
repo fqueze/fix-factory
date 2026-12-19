@@ -11,6 +11,7 @@ export interface RunningLine {
   sentence: string;
   subject: string;
   request?: string; // its request's name, when the subject is an item
+  in: string; // its request's id
   since: string;
 }
 
@@ -21,6 +22,7 @@ export interface CountedLine {
   job?: { sentence: string; since: string }; // what runs for a working item
   item: string; // its name
   request: string;
+  in: string; // its request's id
 }
 
 export interface Strip {
@@ -83,6 +85,7 @@ function running(jobs: { r: RequestState; j: JobView }[]): RunningLine[] {
         sentence: runningSentence(j),
         subject: item ? (item.group.tests[0]?.split("/").pop() ?? item.id) : requestName(r),
         ...(item ? { request: requestName(r) } : {}),
+        in: r.id,
         since: j.startedAt,
       };
     });
@@ -100,6 +103,7 @@ function countedLines(b: Bucket, counted: Map<RequestState, Partial<Record<Bucke
         ...(job ? { job: { sentence: runningSentence(job), since: job.startedAt } } : {}),
         item: itemShortName(item),
         request: requestName(r),
+        in: r.id,
       };
     }),
   );

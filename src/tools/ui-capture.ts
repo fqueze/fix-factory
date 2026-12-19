@@ -32,8 +32,7 @@ const FIREFOX =
 const BIDI_PORT = Number(process.env.UI_CAPTURE_BIDI_PORT ?? 4396);
 const DEFAULT_STATE = "/build/fix-factory/artifacts/ui-state";
 const VIEWPORT = { width: 1400, height: 1000 };
-// Per scenario: the folds opened, in batches, in document order. Each fold's contents coming in costs the page's script
-// a pass over every fold opened so far (client.js pruneOpened): beyond a few hundred, a big request takes many minutes.
+// Per scenario: the folds opened, in batches, in document order, a few hundred at most (as many as the baseline's).
 const MAX_CLICKS = 300;
 
 // Requests chosen for their variety (kind, step, size, split), by id; those missing from the state are skipped.

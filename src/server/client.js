@@ -154,8 +154,9 @@
     return req ? req.dataset.request + " " + d.dataset.fold : null;
   }
   // Inside a closed request nothing counts as open, and a part that's gone (a group row replaced by its
-  // patch's) is forgotten.
-  function pruneOpened(root) {
+  // patch's) is forgotten (not while its body is on its way): after each render, each request's folds looked up once.
+  function pruneOpened() {
+    var folds = new Map(); // by request, those on the page
     opened.forEach(function (key) {
       var sp = key.indexOf(" ");
       var request = key.slice(0, sp);
@@ -164,22 +165,18 @@
         opened.delete(key);
         return;
       }
-      var el = requestElement(request);
-      if (el && root.contains(el) && !el.querySelector(":scope > .rbody[data-lazy]")) {
-        var fold = key.slice(sp + 1);
-        var present = Array.prototype.some.call(el.querySelectorAll("details[data-fold], .sec[data-fold], .clip[data-fold]"), function (d) {
-          return d.dataset.fold === fold;
-        });
-        if (!present) opened.delete(key);
+      if (!folds.has(request)) {
+        var el = requestElement(request);
+        folds.set(request, el && !el.querySelector(":scope > .rbody[data-lazy]") && new Set(Array.prototype.map.call(el.querySelectorAll("details[data-fold], .sec[data-fold], .clip[data-fold]"), function (d) {
+          return d.dataset.fold;
+        })));
       }
+      var present = folds.get(request);
+      if (present && !present.has(key.slice(sp + 1))) opened.delete(key);
     });
   }
-  function openedText() {
-    return Array.from(opened).map(encodeURIComponent).join(",");
-  }
   function saveOpened() {
-    pruneOpened(document);
-    var text = openedText();
+    var text = Array.from(opened).map(encodeURIComponent).join(",");
     var hash = text ? "#" + text : "";
     // Only on a change: re-rendered parts call this on every update, and browsers throttle history calls.
     if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
@@ -198,6 +195,8 @@
   if (ownRequest) opened.add("r " + decodeURIComponent(ownRequest[1]));
   // A bug's label you're filing stays a field to paste its number in, in what the page rendered since.
   document.addEventListener("factory:morphed", function () {
+    pruneOpened();
+    saveOpened();
     pasteFields(false);
   });
   // A fix of several patches: its line, under its patches', opens with one of them and closes with the last.

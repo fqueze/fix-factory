@@ -77,11 +77,13 @@ and the pages their links open (stack review, patch and push views, an item's fi
   the browser at `/view/html/<module>.ts` with their types stripped. `request.ts` renders a request's box and body,
   `overview.ts` the header and the list, `bodies.ts`, `pushes.ts`, `push-rows.ts`, `flags.ts`, `test-plans.ts`… their
   parts.
-- **The page** (`html/page.ts`): fetches the overview and the models of the requests whose body is in sight (active
-  or opened), renders them, and morphs the result into the page (`html/morph.ts`). On a `changed` event it fetches
-  the overview again (once a second at most), on a `model` event the request's model. A closed fold's contents
-  aren't rendered (`<div class="lazy">`); opening it renders them, with what they read (extras, an agent's
-  conversation, a push's jobs) fetched first (`data-loading` meanwhile). `client.js` keeps what you opened (the
+- **The page** (`html/page.ts`): fetches the overview and the models of the requests you opened (a closed request's
+  body isn't rendered: a strip link to one of its rows renders it first), renders them, and morphs the result into
+  the page (`html/morph.ts`). On a `changed` event it fetches the overview again (once a second at most), on a
+  `model` event the request's model. A closed fold's contents aren't rendered (`<div class="lazy">`): opening it
+  renders them alone into that placeholder, with what they read (extras, an agent's conversation, a push's jobs)
+  fetched first (`data-loading` meanwhile), each rendered alone into its place once it arrives. Closing a fold renders
+  nothing. `client.js` keeps what you opened (the
   URL's hash; `window.factoryOpened`), passes the server's events on (`factory:changed`, `factory:model`,
   `factory:resync`) and handles your clicks (forms, copy, menus, moz-phab runs, presence).
 - **The CLI** (`src/cli/ui.ts`, `docs/CLI.md`): the same models as text. Its cache (`~/.cache/fix-factory/ui`) is
@@ -94,7 +96,8 @@ and the pages their links open (stack review, patch and push views, an item's fi
   where each part starts and ends (`html/parts.ts`); before parsing, each part rendered as the page shows it becomes a
   stub (`<tag data-view="…" data-stub>`), which the morph matches to the element on the page and leaves as it is,
   contents and all: only what changed is parsed and morphed. A request's box is rendered again only when its model,
-  what you opened in it, or what its folds read changed.
+  or whether it's open, changed, or something in it was rendered alone since (a fold's contents, an agent's
+  conversation, a push's jobs): the parts that's in are then out of date, compared whole on the next render.
 - **Morphing** matches children by `data-view`, `id`, `data-key`, `data-fold`, `data-patch`, the others by position
   and tag. It never sets `open`, a text field's value, a checkbox's state (unless its command changed), a textarea
   you changed or are in, nor the classes the page sets (`folded`, `shown`, `open` on `[data-expand]`, `copied`,
@@ -110,4 +113,5 @@ and the pages their links open (stack review, patch and push views, an item's fi
   client.js's `data-text`/`data-loaded`, and the server's port in encoded URLs. The baseline left some opened folds
   of the biggest requests unloaded (a `lazy` placeholder, "Loading…"): the page now renders them, so those captures
   differ by those contents only (`artifacts/treediff.py`, gitignored, compares the trees skipping them). The feedback
-  pages now load the shared shell (client.js, the boot id, the ⧉ icon's symbol, `id="main"`).
+  pages now load the shared shell (client.js, the boot id, the ⧉ icon's symbol, `id="main"`). A closed request's
+  body is now a placeholder (`<div class="rbody" data-lazy>`), where the old page rendered an active one's whole.
