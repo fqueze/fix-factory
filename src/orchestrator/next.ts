@@ -504,6 +504,130 @@ function hasMessage(merged: string, message: string): boolean {
   return ` | ${merged} | `.includes(` | ${message} | `);
 }
 
+// Each job's output as parsed, while its text stays the same (a finished job's never changes): a pass read some of them
+// a hundred times, and every pass reads them again. Frozen, as every reader shares it.
+const parsedOutputs = new WeakMap<JobRecord, { text: string; value: unknown }>();
+function deepFreeze<T>(v: T): T {
+  if (typeof v === "object" && v !== null && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
+}
+
+// The view's jobs, indexed once per pass: a planner's lookups were each a walk of every job (thousands, in a big
+// burndown), many of them once per item, patch or push.
+interface JobsIndex {
+  pos: Map<JobRecord, number>; // place in view.jobs
+  byJob: Map<JobId, JobRecord>;
+  byWhat: Map<string, JobRecord[]>;
+  byRetryOf: Map<string, JobRecord[]>;
+  retried: Map<ItemId | undefined, JobRecord[]>; // purpose.retried, by item
+  byKeyStart: Map<string, JobRecord[]>; // by their key's first two parts ("a:b:"), of keys that have three or more
+  running: JobRecord[];
+}
+
+function indexJobs(jobs: readonly JobRecord[]): JobsIndex {
+  const ix: JobsIndex = { pos: new Map(), byJob: new Map(), byWhat: new Map(), byRetryOf: new Map(), retried: new Map(), byKeyStart: new Map(), running: [] };
+  const add = <K>(m: Map<K, JobRecord[]>, k: K, j: JobRecord) => {
+    const list = m.get(k);
+    if (list) list.push(j);
+    else m.set(k, [j]);
+  };
+  jobs.forEach((j, i) => {
+    ix.pos.set(j, i);
+    if (!ix.byJob.has(j.job)) ix.byJob.set(j.job, j);
+    add(ix.byWhat, j.purpose.what, j);
+    if (j.purpose.retryOf !== undefined) add(ix.byRetryOf, j.purpose.retryOf, j);
+    if (j.purpose.retried) add(ix.retried, j.item, j);
+    const start = keyStart(j.purpose.key);
+    if (start !== undefined) add(ix.byKeyStart, start, j);
+    if (j.end === undefined) ix.running.push(j);
+  });
+  return ix;
+}
+
+// ":b:c" of "…a:b:c"; the key itself when it has fewer parts.
+function keyEnd(key: string): string {
+  return key.slice(Math.max(0, key.lastIndexOf(":", key.lastIndexOf(":") - 1)));
+}
+
+// "a:b:" of "a:b:c…"; undefined for a key of fewer parts.
+function keyStart(key: string): string | undefined {
+  const second = key.indexOf(":", key.indexOf(":") + 1);
+  return key.indexOf(":") === -1 || second === -1 ? undefined : key.slice(0, second + 1);
+}
+
+// Whether commits and shas have one in common, as testPlans tells two apart: by their first 12 characters, or one
+// starting with the other when shorter. Each list of commits (a dry run's, parsed once) gets its prefixes once.
+const commitPrefixes = new WeakMap<readonly string[], { twelve: Set<string>; short: string[] }>();
+function sameCommit(a: string, b: string): boolean {
+  return a.startsWith(b.slice(0, 12)) || b.startsWith(a.slice(0, 12));
+}
+function sharesCommit(commits: readonly string[], shas: readonly string[]): boolean {
+  let p = commitPrefixes.get(commits);
+  if (!p) commitPrefixes.set(commits, (p = { twelve: new Set(commits.filter((c) => c.length >= 12).map((c) => c.slice(0, 12))), short: commits.filter((c) => c.length < 12) }));
+  const { twelve, short } = p;
+  return shas.some((x) => (x.length >= 12 ? twelve.has(x.slice(0, 12)) || short.some((c) => sameCommit(c, x)) : commits.some((c) => sameCommit(c, x))));
+}
+
+// The place of the first of commits that a sha starts with, or that starts with it (Infinity: none), each sha's
+// found once for a list of commits (a dry run's, parsed once).
+const commitPlaces = new WeakMap<readonly string[], (sha: string) => number>();
+function commitPlace(commits: readonly string[]): (sha: string) => number {
+  let place = commitPlaces.get(commits);
+  if (place) return place;
+  const found = new Map<string, number>();
+  place = (sha) => {
+    let n = found.get(sha);
+    if (n === undefined) {
+      n = commits.findIndex((c) => sha.startsWith(c) || c.startsWith(sha));
+      found.set(sha, (n = n === -1 ? Infinity : n));
+    }
+    return n;
+  };
+  commitPlaces.set(commits, place);
+  return place;
+}
+// The first place in commits of any of a patch's shas: a list that only grows (one more commit it has been), known by
+// its length and last sha.
+const patchPlaces = new WeakMap<readonly string[], Map<string, number>>();
+function patchPlace(commits: readonly string[], patch: PatchId, shas: readonly string[]): number {
+  let places = patchPlaces.get(commits);
+  if (!places) patchPlaces.set(commits, (places = new Map()));
+  const key = `${patch} ${shas.length} ${shas.at(-1)}`;
+  let n = places.get(key);
+  if (n === undefined) places.set(key, (n = Math.min(...shas.map(commitPlace(commits)))));
+  return n;
+}
+// The tests that failed in a read of a push's results, for its row; made once for each read.
+const failingTables = new WeakMap<TryTable, { failing: NonNullable<PushView["failing"]>; json: string }>();
+function failingOf(t: TryTable): { failing: NonNullable<PushView["failing"]>; json: string } {
+  const known = failingTables.get(t);
+  if (known) return known;
+  const byTest = new Map<string, TryRow[]>();
+  for (const row of t.rows.filter((x) => x.result === "fail")) byTest.set(row.test, [...(byTest.get(row.test) ?? []), row]);
+  const failing = [...byTest].sort(([a], [b]) => a.localeCompare(b)).map(([test, rows]) => {
+    const passed = new Set(rows.flatMap((x) => x.passTaskIds ?? [])).size;
+    return {
+      test,
+      configs: [...new Set(rows.map((x) => x.config))].sort(),
+      jobs: new Set(rows.flatMap((x) => x.taskIds)).size,
+      ...(passed ? { passed } : {}),
+      failures: [...new Set(rows.flatMap((x) => x.failures))].slice(0, 3).map((f) => f.slice(0, 300)),
+      ...(rows.every((x) => x.passedOnRerun) ? { intermittent: true as const } : {}),
+    };
+  });
+  const made = { failing: deepFreeze(failing), json: JSON.stringify(failing) };
+  failingTables.set(t, made);
+  return made;
+}
+
+// A list of annotations' places, by their test.
+const annotationsByTest = new WeakMap<readonly Annotation[], Map<string, number[]>>();
+// The failing rows of a list of try rows, by test.
+const failingRows = new WeakMap<readonly TryRow[], Map<string, TryRow[]>>();
+
 class Planner {
   readonly actions: Action[] = [];
   private readonly startedKeys = new Set<string>();
@@ -538,6 +662,31 @@ class Planner {
 
   get view(): View {
     return this.ctx.view;
+  }
+  private jobsIndex?: JobsIndex;
+  get jobs(): JobsIndex {
+    return (this.jobsIndex ??= indexJobs(this.view.jobs));
+  }
+  // The jobs whose key starts with prefix, in start order.
+  jobsKeyed(prefix: string): readonly JobRecord[] {
+    const start = keyStart(prefix);
+    // Of the form "a:b:", with nothing after: those of that start.
+    if (start === prefix) return this.jobs.byKeyStart.get(prefix) ?? [];
+    return (start === undefined ? this.view.jobs : (this.jobs.byKeyStart.get(start) ?? [])).filter((j) => j.purpose.key.startsWith(prefix));
+  }
+  // Whether a key of the view ends with end.
+  private keyEndings?: Set<string>;
+  keyEnds(end: string): boolean {
+    // Of the form ":b:c": those with that end.
+    if (!end.startsWith(":") || end.split(":").length !== 3) return [...this.view.byKey.keys()].some((k) => k.endsWith(end));
+    this.keyEndings ??= new Set([...this.view.byKey.keys()].map(keyEnd));
+    return this.keyEndings.has(end);
+  }
+  jobsOf(what: string): readonly JobRecord[] {
+    return this.jobs.byWhat.get(what) ?? [];
+  }
+  jobById(job: JobId | undefined): JobRecord | undefined {
+    return job === undefined ? undefined : this.jobs.byJob.get(job);
   }
   // A request's own base is where its worktrees, stack and pushes start from: its config baseRef, with the commits of
   // its config baseCommits on top (patches landed on autoland only whose lines its fixes change), made into branch
@@ -574,7 +723,7 @@ class Planner {
     // lines next to theirs, and Lando fail to apply what Phabricator has. Looked for after each Phabricator poll; found,
     // it goes in the base too, and the patches it moved are asked to be resubmitted.
     const accepted = Object.values(this.s.patches).filter((p) => p.review?.status === "accepted" && !droppedPatch(this.s, p));
-    const poll = this.view.jobs.filter((j) => j.purpose.what === "poll" && succeeded(j)).at(-1);
+    const poll = this.jobsOf("poll").filter((j) => succeeded(j)).at(-1);
     if (!accepted.length || !poll) return true;
     const revisions = Object.values(this.s.patches).flatMap((p) => (p.revision === undefined ? [] : [p.revision]));
     const touching = this.want(`autoland-touching:${poll.job}:${shortHash([onto, ...accepted.map((p) => p.sha)]).slice(0, 10)}`, () =>
@@ -714,19 +863,19 @@ class Planner {
     // a newer version of it, a retry).
     const restoreOf = (j: JobRecord | undefined) => (j?.purpose.key.startsWith("wt-restore:") ? j.purpose.key.split(":")[1] : undefined);
     for (const n of this.s.needsUser) {
-      const j = n.key.startsWith("failed:") ? this.view.jobs.find((x) => x.job === n.job) : undefined;
+      const j = n.key.startsWith("failed:") ? this.jobById(n.job) : undefined;
       const name = restoreOf(j);
       if (name && j!.end && this.view.jobs.some((x) => restoreOf(x) === name && succeeded(x) && x.end!.at > j!.end!.at)) this.clear(n.key);
     }
     // An author that stopped, its item no longer blocked and an agent run of it gone through since (its author's runs
     // that followed, a review of their patch): what it stopped on was dealt with.
     for (const n of this.s.needsUser) {
-      const j = n.key === `failed:${n.job}` && n.action === "The author is blocked" ? this.view.jobs.find((x) => x.job === n.job) : undefined;
+      const j = n.key === `failed:${n.job}` && n.action === "The author is blocked" ? this.jobById(n.job) : undefined;
       if (!j || n.item === undefined || this.s.items[n.item]?.state === "blocked") continue;
       if (this.view.jobs.some((x) => x.item === n.item && x.kind === "agent" && x.startedAt > j.startedAt && succeeded(x))) this.clear(n.key);
     }
     for (const n of this.s.needsUser) {
-      const j = n.key.startsWith("failed:") ? this.view.jobs.find((x) => x.job === n.job) : undefined;
+      const j = n.key.startsWith("failed:") ? this.jobById(n.job) : undefined;
       if (!j?.purpose.stack || this.wantedKeys.has(j.purpose.key)) continue;
       const later = this.view.jobs.some((x) => x.purpose.what === j.purpose.what && x.purpose.stack === j.purpose.stack && x.startedAt > j.startedAt && succeeded(x));
       if (later) this.clear(n.key);
@@ -761,7 +910,6 @@ class Planner {
         const dry = this.view.byKey.get(`dry-run:${p.id}`)?.find(succeeded);
         return { push: p, commits: dry ? this.out<DryRunResult>(dry).commits : [], item: dry?.purpose.item };
       });
-    const same = (a: string, b: string) => a.startsWith(b.slice(0, 12)) || b.startsWith(a.slice(0, 12));
     // Where tests ran on each push, read by one test-runs job per push at a time, for the tests no job of the push read
     // yet: a stack's push turning green puts dozens of patches in the stack at once, and a job per patch and push was a
     // thousand processes. A first pass gathers the tests each push is wanted for, the second writes the plans.
@@ -779,14 +927,14 @@ class Planner {
         const inv = item.investigation ?? null;
         // Only the pushes that had this patch: a plan may cite no other.
         const shas = this.s.patchShas[p.id] ?? [p.sha];
-        const had = pushes.filter(({ commits }) => commits.some((c) => shas.some((x) => same(c, x))));
+        const had = pushes.filter(({ commits }) => sharesCommit(commits, shas));
         // And those that carried its author's DEBUG commits, without it: its reproduction on try, citable as that.
         const debugShas = this.authorJobs(item.id)
           .filter(succeeded)
           .map((j) => this.rep<InvestigateReport>(j))
           .filter((r) => r.state === "needs a try repro")
           .flatMap((r) => r.commits ?? []);
-        const repro = pushes.filter((x) => !had.includes(x) && x.commits.some((c) => debugShas.some((d) => same(c, d))));
+        const repro = pushes.filter((x) => !had.includes(x) && sharesCommit(x.commits, debugShas));
         // And those its author asked for (an earlier version of its fix, the failure before it): what each was for says.
         const asked = pushes.filter((x) => !had.includes(x) && !repro.includes(x) && x.item === item.id);
         had.push(...repro, ...asked);
@@ -819,7 +967,7 @@ class Planner {
             url: push.url,
             result: push.result,
             summary: push.summary,
-            ...(repro.some((x) => x.push.id === push.id) ? { reproduction: true } : asked.some((x) => x.push.id === push.id) ? { askedByItsAuthor: true } : { thisVersion: commits.some((c) => ownShas.some((x) => same(c, x))) }),
+            ...(repro.some((x) => x.push.id === push.id) ? { reproduction: true } : asked.some((x) => x.push.id === push.id) ? { askedByItsAuthor: true } : { thisVersion: sharesCommit(commits, ownShas) }),
             ...(rs[i] ? { runs: rs[i] as TestRuns[] } : {}),
           }));
         const results = resultsOf(had, runsOf);
@@ -834,7 +982,7 @@ class Planner {
         // whether the push still shows this one works (a reworded message or a nit: it does). Outside the key too.
         const withEarlier = <T extends (typeof results)[number]>(x: T, commits: string[]) => {
           if (!("thisVersion" in x) || x.thisVersion !== false) return x;
-          const had = commits.find((c) => shas.some((s) => same(c, s)));
+          const had = commits.find((c) => shas.some((s) => sameCommit(c, s)));
           return had ? { ...x, commit: had, current: p.sha } : x;
         };
         // The version changes with the prompt: an earlier version's session isn't resumed.
@@ -845,11 +993,23 @@ class Planner {
         // retries-v1: and those saying there were no retries ("none on retry").
         // Keyed by the sha it had when written (thisVersion: the push had that very commit); written under any sha of this
         // version, it's current.
-        const keyAt = (sha: string, hs = had, rs = runsOf) =>
-          `${version}${shortHash([JSON.stringify([inv, resultsOf(hs, rs).map((x, i) => ({ ...x, thisVersion: hs[i].commits.some((c) => same(c, sha)) }))]), "passes-v1", "pushes-v2", "positive-v1", "runs-v1", ...(repro.length ? ["repro-v1"] : []), ...(asked.length ? ["asked-v1"] : []), ...(alsoFixes.length ? [JSON.stringify(alsoFixes)] : []), ...(NO_RETRIES.test(p.testPlan ?? "") ? ["retries-v1"] : [])]).slice(0, 8)}`;
-        if (ownShas.some((sha) => sha !== p.sha && this.view.byKey.get(keyAt(sha))?.some(succeeded))) continue;
+        // Shas whose pushes are the same (had or not) have the same key: made once.
+        const keys = new Map<string, string>();
+        const keyAt = (sha: string, hs = had, rs = runsOf) => {
+          const own = hs === had && rs === runsOf;
+          const these = hs.map((h) => sharesCommit(h.commits, [sha]));
+          const id = `${own} ${these.join()}`;
+          let key = keys.get(id);
+          if (key === undefined) {
+            key = `${version}${shortHash([JSON.stringify([inv, (own ? results : resultsOf(hs, rs)).map((x, i) => ({ ...x, thisVersion: these[i] }))]), "passes-v1", "pushes-v2", "positive-v1", "runs-v1", ...(repro.length ? ["repro-v1"] : []), ...(asked.length ? ["asked-v1"] : []), ...(alsoFixes.length ? [JSON.stringify(alsoFixes)] : []), ...(NO_RETRIES.test(p.testPlan ?? "") ? ["retries-v1"] : [])]).slice(0, 8)}`;
+            keys.set(id, key);
+          }
+          return key;
+        };
+        const written = this.jobsKeyed(version).length > 0;
+        if (written && ownShas.some((sha) => sha !== p.sha && this.view.byKey.get(keyAt(sha))?.some(succeeded))) continue;
         // Written before such pushes were left out, with them: as current.
-        if (ran.includes(false) && this.view.byKey.get(keyAt(p.sha, allHad, allRuns))?.some(succeeded)) continue;
+        if (written && ran.includes(false) && this.view.byKey.get(keyAt(p.sha, allHad, allRuns))?.some(succeeded)) continue;
         const key = keyAt(p.sha);
         const investigationFile = dataPath(this.config, this.s.id, `test-plan-${p.id}-investigation.json`);
         const pushesFile = dataPath(this.config, this.s.id, `test-plan-${p.id}-pushes.json`);
@@ -860,7 +1020,7 @@ class Planner {
           { path: pushesFile, content: JSON.stringify(results.map((x, i) => withEarlier(withFailedJobs(x, had[i].push.id), had[i].commits)), null, 2) + "\n" },
         ];
         // New results go to the session that wrote it, which keeps what you asked of it.
-        const last = this.view.jobs.findLast((j) => j.purpose.what === "test-plan" && j.purpose.patch === p.id && j.purpose.key.startsWith(version) && j.sessionId && succeeded(j));
+        const last = this.jobsOf("test-plan").findLast((j) => j.purpose.patch === p.id && j.purpose.key.startsWith(version) && j.sessionId && succeeded(j));
         if (last) {
           this.want(key, () => ({
             purpose: { key: "", what: "test-plan", patch: p.id },
@@ -901,7 +1061,7 @@ class Planner {
   // The runs read so far of tests on a push, the latest of each; those not read yet are read by a job started for them,
   // once the push's job running ends.
   private testRunsOf(push: PushView, tests: Set<string>): Map<string, TestRuns> {
-    const jobs = this.view.jobs.filter((j) => j.purpose.what === "test-runs" && j.purpose.push === push.id);
+    const jobs = this.jobsOf("test-runs").filter((j) => j.purpose.push === push.id);
     const read = new Map(jobs.filter(succeeded).flatMap((j) => this.out<TestRuns[]>(j).map((r) => [r.test, r] as const)));
     const missing = [...tests].filter((t) => !read.has(t)).sort();
     if (missing.length && jobs.every((j) => j.end)) {
@@ -982,11 +1142,12 @@ class Planner {
     if (!last.end) return undefined;
     // Your retry of it, run under a key of its own once its worktree was restored: its outcome is this key's.
     // (Retries queued before retryOf: the author's retry of the ⚑ you answered.)
-    const retry = this.view.jobs.findLast(
-      (j) =>
-        j.startedAt > last.startedAt &&
-        (j.purpose.retryOf === key || (j.purpose.retried && j.item === last.item && j.purpose.key.startsWith(`author:${last.item}`) && j.purpose.key.includes(":retry:c-") && this.view.done.has(`failed:${last.job}`))),
-    );
+    const retry = [
+      ...(this.jobs.byRetryOf.get(key) ?? []),
+      ...(this.view.done.has(`failed:${last.job}`) ? (this.jobs.retried.get(last.item) ?? []).filter((j) => j.purpose.key.startsWith(`author:${last.item}`) && j.purpose.key.includes(":retry:c-")) : []),
+    ]
+      .filter((j) => j.startedAt > last.startedAt)
+      .reduce<JobRecord | undefined>((a, j) => (a === undefined || this.jobs.pos.get(j)! > this.jobs.pos.get(a)! ? j : a), undefined);
     // Failed, it is retried or blocks under its own key.
     if (retry) return retry.end && succeeded(retry) ? retry : undefined;
     // A conflict it left in its worktree, aborted since as nothing went on to resolve it (abandonedConflicts): run
@@ -1016,7 +1177,7 @@ class Planner {
       return undefined;
     }
     // It failed on a cherry-pick a conflict left in its worktree, aborted since: made again, however many times it failed.
-    if (last.end.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.view.jobs.some((j) => j.cwd === last.cwd && j.purpose.what === "abort" && succeeded(j) && j.startedAt > last.startedAt)) {
+    if (last.end.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.jobsOf("abort").some((j) => j.cwd === last.cwd && succeeded(j) && j.startedAt > last.startedAt)) {
       const again = make?.() ?? this.ctx.plan?.(last.job);
       if (again) {
         for (const j of jobs) this.clear(`failed:${j.job}`);
@@ -1032,7 +1193,7 @@ class Planner {
       const again = make();
       // Or where it was, that worktree brought back since: it never ran, so even one not retried (a push) runs again.
       const name = basename(last.cwd ?? "");
-      const restored = this.view.jobs.some((j) => j.purpose.key.startsWith(`wt-restore:${name}:`) && succeeded(j) && j.startedAt > last.startedAt);
+      const restored = this.jobsKeyed(`wt-restore:${name}:`).some((j) => succeeded(j) && j.startedAt > last.startedAt);
       if (again.cwd !== last.cwd || restored) {
         this.clear(`failed:${last.job}`);
         this.start(key, again);
@@ -1096,7 +1257,7 @@ class Planner {
   private abortedConflictFailures(): void {
     for (const n of this.s.needsUser) {
       const j = n.key.startsWith("failed:") ? this.view.jobs.find((x) => x.job === n.key.slice("failed:".length)) : undefined;
-      if (j?.end?.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.view.jobs.some((a) => a.cwd === j.cwd && a.purpose.what === "abort" && succeeded(a) && a.startedAt > j.startedAt)) this.clear(n.key);
+      if (j?.end?.error?.includes(CHERRY_PICK_IN_PROGRESS) && this.jobsOf("abort").some((a) => a.cwd === j.cwd && succeeded(a) && a.startedAt > j.startedAt)) this.clear(n.key);
     }
   }
 
@@ -1150,7 +1311,12 @@ class Planner {
   }
 
   out<T>(r: JobRecord): T {
-    return JSON.parse(this.ctx.output(r.job)) as T;
+    const text = this.ctx.output(r.job);
+    const known = parsedOutputs.get(r);
+    if (known?.text === text) return known.value as T;
+    const value = deepFreeze(JSON.parse(text));
+    parsedOutputs.set(r, { text, value });
+    return value as T;
   }
 
   rep<T>(r: JobRecord): T {
@@ -1268,9 +1434,20 @@ class Planner {
       const c = this.view.byKey.get(`classify:${index}${this.annotationsEpoch()}`)?.find(succeeded);
       return !c || this.rep<{ kind?: string }>(c).kind === "flakiness";
     };
-    return this.out<Annotation[]>(ann)
-      .filter((a, index) => a.kind === "skip-if" && flaky(index) && tests.some((t) => t === `${dirname(a.manifest)}/${a.test}` || t.endsWith(`/${a.test}`)))
-      .map((a) => `${a.manifest} [${a.test}]: skip-if = ${a.condition}`);
+    // Those of a test whose path ends with /<its test> (one in its manifest's folder included): found by the ends of
+    // the tests' paths.
+    const anns = this.out<Annotation[]>(ann);
+    let byTest = annotationsByTest.get(anns);
+    if (!byTest) {
+      annotationsByTest.set(anns, (byTest = new Map()));
+      anns.forEach((a, index) => byTest!.set(a.test, [...(byTest!.get(a.test) ?? []), index]));
+    }
+    const matched = new Set<number>();
+    for (const t of tests) for (let i = t.indexOf("/"); i !== -1; i = t.indexOf("/", i + 1)) for (const index of byTest.get(t.slice(i + 1)) ?? []) matched.add(index);
+    return [...matched]
+      .sort((a, b) => a - b)
+      .filter((index) => anns[index].kind === "skip-if" && flaky(index))
+      .map((index) => `${anns[index].manifest} [${anns[index].test}]: skip-if = ${anns[index].condition}`);
   }
 
   // Redoing the annotations group later (Redo with today's skip-ifs) lists and classifies them again and plans its
@@ -1334,7 +1511,7 @@ class Planner {
     }
     if (!this.s.items[ANNOTATIONS_ITEM] && !this.newItems.has(ANNOTATIONS_ITEM)) {
       const group: FailureGroup = { message: "skip-if annotations", tests: [...new Set(skips.map((x) => x.a.manifest))], configs: [] };
-      this.newItems.set(ANNOTATIONS_ITEM, group);
+      this.addNewItem(ANNOTATIONS_ITEM, group);
       this.event(this.ev("item-created", { item: ANNOTATIONS_ITEM, folder: this.s.folder ?? "", group }));
     }
     const item = this.s.items[ANNOTATIONS_ITEM];
@@ -1535,7 +1712,7 @@ class Planner {
   private pushes(): void {
     // A dry run that failed before later pushes went ahead asks nothing anymore: it becomes a note.
     for (const n of this.s.needsUser) {
-      const j = n.key.startsWith("failed:") ? this.view.jobs.find((x) => x.job === n.job) : undefined;
+      const j = n.key.startsWith("failed:") ? this.jobById(n.job) : undefined;
       if (!j?.purpose.key.startsWith("dry-run:") || ![...this.view.pushedAt.values()].some((t) => t > j.startedAt)) continue;
       this.clear(n.key);
       this.note(`A try dry run failed, then later pushes went ahead: ${n.detail.slice(0, 300)}`);
@@ -1604,7 +1781,9 @@ class Planner {
   private triageEpoch(push: PushId): string {
     const prefix = `try-table:${push}:final`;
     const redone = this.view.redoneAt.get("verify on try") ?? -Infinity;
-    const last = [...this.view.byKey].filter(([k]) => k.startsWith(prefix)).flatMap(([, jobs]) => jobs).sort((a, b) => b.startedAt - a.startedAt)[0];
+    const byKey = new Map<string, JobRecord[]>();
+    for (const j of this.jobsKeyed(prefix)) byKey.set(j.purpose.key, [...(byKey.get(j.purpose.key) ?? []), j]);
+    const last = [...byKey.values()].flat().sort((a, b) => b.startedAt - a.startedAt)[0];
     return last && last.startedAt > redone ? last.purpose.key.slice(prefix.length) : this.stepEpoch("verify on try");
   }
   // Run names carry the step's epoch e, so a redone step runs again.
@@ -1613,7 +1792,7 @@ class Planner {
     if (!p?.rev) return [];
     const runs: string[] = [];
     const pushedAt = this.view.pushedAt.get(push);
-    const earlyStarted = [...this.view.byKey.keys()].some((k) => k.endsWith(`:${push}:early${e}`));
+    const earlyStarted = this.keyEnds(`:${push}:early${e}`);
     // Once half the test tasks asked for have finished (Treeherder's job count, before the watch knew them), or
     // after 2 h: a slow pool doesn't hold up what the others found.
     const done = p.progress?.tests ?? p.progress;
@@ -1745,7 +1924,9 @@ class Planner {
     };
     if (groups.length <= 1) return withSingles(groups.map(strip));
     const clustersFile = dataPath(this.config, this.s.id, `clusters-${scope}-${run}.json`);
-    const merge = this.wantAgent(`merge:${scope}:${run}`, "merge", "merge-clusters", { clustersFile, logsDir: artifactsDir(this.config), request: this.s.text.trim() }, { files: [{ path: clustersFile, content: JSON.stringify({ groups }, null, 2) + "\n" }] });
+    // Its clusters file written only when it starts: every pass would make it again.
+    const mergeKey = `merge:${scope}:${run}`;
+    const merge = this.want(mergeKey, () => this.agent("merge", "merge-clusters", { clustersFile, logsDir: artifactsDir(this.config), request: this.s.text.trim() }, { files: [{ path: clustersFile, content: JSON.stringify({ groups }, null, 2) + "\n" }], key: mergeKey }));
     if (!merge) return undefined;
     // By its key, or its message, which agents copy as often.
     const byKey = new Map(groups.flatMap((g) => [[g.message, g] as const, [g.key, g] as const]));
@@ -1779,13 +1960,15 @@ class Planner {
   // Whether the request says not to fix a failure with that message.
   private ignoredFailure(message: string): boolean {
     const phrases = Array.isArray(this.s.config.ignoreFailures) ? (this.s.config.ignoreFailures as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    if (!phrases.length) return false;
     const norm = (x: string) => x.toLowerCase().replace(/\s+/g, " ").trim();
     return phrases.some((p) => norm(message).includes(norm(p)));
   }
 
   // Whether the request leaves that test out (its config's excludePaths: a test, or a folder's tests).
+  private excludedPaths?: string[];
   private excludedTest(test: string): boolean {
-    const paths = Array.isArray(this.s.config.excludePaths) ? (this.s.config.excludePaths as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    const paths = (this.excludedPaths ??= Array.isArray(this.s.config.excludePaths) ? (this.s.config.excludePaths as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : []);
     return paths.some((p) => {
       const path = p.trim().replace(/\/+$/, "");
       return test === path || test.startsWith(`${path}/`);
@@ -1825,13 +2008,33 @@ class Planner {
 
   // notElsewhere: not those of a test another request has (what authors came across).
   private createItems(groups: FailureGroup[], notElsewhere = false): void {
-    const known = [...Object.values(this.s.items).map((i) => i.group), ...this.newItems.values()];
+    const known = this.knownGroups();
     for (const group of groups) {
-      if (group.tests.length === 0 || known.some((g) => hasMessage(g.message, group.message) && group.tests.some((t) => g.tests.includes(t)))) continue;
+      if (group.tests.length === 0 || group.tests.some((t) => known.get(t)?.some((g) => hasMessage(g.message, group.message)))) continue;
       if (notElsewhere && this.elsewhere(group.tests[0])) continue;
       this.createItem(group);
-      known.push(group);
     }
+  }
+
+  // The groups of the items, those made this pass included, by test.
+  private knownByTest?: Map<string, FailureGroup[]>;
+  private knownGroups(): Map<string, FailureGroup[]> {
+    if (!this.knownByTest) {
+      this.knownByTest = new Map();
+      for (const g of [...Object.values(this.s.items).map((i) => i.group), ...this.newItems.values()]) this.knowGroup(g);
+    }
+    return this.knownByTest;
+  }
+  private knowGroup(g: FailureGroup): void {
+    for (const t of new Set(g.tests)) {
+      const list = this.knownByTest!.get(t);
+      if (list) list.push(g);
+      else this.knownByTest!.set(t, [g]);
+    }
+  }
+  private addNewItem(id: ItemId, group: FailureGroup): void {
+    this.newItems.set(id, group);
+    if (this.knownByTest) this.knowGroup(group);
   }
 
   // Named by its test, or by its title for one that isn't a test failure.
@@ -1840,7 +2043,7 @@ class Planner {
     const base = `i-${slug(name) || "failure"}`;
     let id = base;
     for (let n = 2; this.s.items[id] || this.newItems.has(id); n++) id = `${base}-${n}`;
-    this.newItems.set(id, group);
+    this.addNewItem(id, group);
     this.event(this.ev("item-created", { item: id, folder: group.tests.length ? folderOf(group.tests[0]) : (this.s.folder ?? ""), group }));
   }
 
@@ -1961,7 +2164,7 @@ class Planner {
     // Not those of an item moved to another request: its report went with it, and that request makes them its own.
     // Nor one of a test that failed only intermittently in the request's pushes (intermittent): it happened to fail.
     const rows = this.latestTryRows();
-    for (const j of this.view.jobs.filter((x) => x.purpose.what === "author" && succeeded(x) && x.name === "investigate-and-fix" && !(x.item && this.s.movedTo?.[x.item]))) {
+    for (const j of this.jobsOf("author").filter((x) => succeeded(x) && x.name === "investigate-and-fix" && !(x.item && this.s.movedTo?.[x.item]))) {
       const failures = (this.rep<InvestigateReport>(j).otherFailures ?? []).filter((f) => {
         if (!this.intermittent(f.test, rows)) return true;
         this.noteOnce(`${f.test}, reported by the author of ${j.item ?? "an item"}, failed only intermittently in this request's pushes (each failing job passed on rerun): not this request's to fix.`);
@@ -1983,16 +2186,23 @@ class Planner {
   // A test failing only in some of its runs in a push of the request's own (its every failing job passed on rerun) is
   // intermittent: a work item only in a flakiness burndown, burning those down being what it's for. Elsewhere it's
   // noted: it happened to fail there, nothing the request's patches or commits made fail.
-  private intermittent(test: string, rows: TryRow[]): boolean {
-    const failed = rows.filter((r) => r.test === test && r.result === "fail");
+  private intermittent(test: string, rows: readonly TryRow[]): boolean {
+    let byTest = failingRows.get(rows);
+    if (!byTest) {
+      failingRows.set(rows, (byTest = new Map()));
+      for (const r of rows) if (r.result === "fail") byTest.set(r.test, [...(byTest.get(r.test) ?? []), r]);
+    }
+    const failed = byTest.get(test) ?? [];
     return this.s.kind !== "burndown" && failed.length > 0 && failed.every((r) => r.passedOnRerun);
   }
 
   // Every push's rows, as its latest read of try found them.
-  private latestTryRows(): TryRow[] {
+  private latestRows?: readonly TryRow[];
+  private latestTryRows(): readonly TryRow[] {
+    if (this.latestRows) return this.latestRows;
     const latest = new Map<string, JobRecord>();
-    for (const j of this.view.jobs) if (j.purpose.what === "try-table" && j.purpose.push !== undefined && succeeded(j)) latest.set(j.purpose.push, j);
-    return [...latest.values()].flatMap((j) => this.out<TryTable>(j).rows);
+    for (const j of this.jobsOf("try-table")) if (j.purpose.push !== undefined && succeeded(j)) latest.set(j.purpose.push, j);
+    return (this.latestRows = Object.freeze([...latest.values()].flatMap((j) => this.out<TryTable>(j).rows)));
   }
 
   private itemsFromTriage(report: TriageTryReport, push: PushId, rows: TryRow[], onlyOurs = false): void {
@@ -2029,7 +2239,7 @@ class Planner {
   private readonly authorJobsMemo = new Map<ItemId, JobRecord[]>();
   authorJobs(item: ItemId): JobRecord[] {
     let jobs = this.authorJobsMemo.get(item);
-    if (!jobs) this.authorJobsMemo.set(item, (jobs = authorJobsOf(this.view, item)));
+    if (!jobs) this.authorJobsMemo.set(item, (jobs = this.jobsKeyed(`author:${item}${itemEpochOf(this.view, item)}:`).filter((j) => j.purpose.what === "author")));
     return jobs;
   }
 
@@ -2098,7 +2308,7 @@ class Planner {
   // Your messages to a running author that ended before its next tool call (inbox.ts): its session, resumed with
   // them. Those to the runs before the last such resume went with it.
   private undeliveredMessages(): void {
-    const jobOf = (m: { job: JobId }) => this.view.jobs.find((j) => j.job === m.job);
+    const jobOf = (m: { job: JobId }) => this.jobById(m.job);
     for (const item of new Set(this.s.agentMessages.flatMap((m) => (m.item === undefined ? [] : [m.item])))) {
       const last = this.view.jobs.findLast((j) => j.item === item && j.purpose.key.includes(":message:"));
       const pending = this.s.agentMessages.filter((m) => m.item === item && !m.delivered && jobOf(m)?.end && (!last || jobOf(m)!.startedAt >= last.startedAt));
@@ -2130,7 +2340,7 @@ class Planner {
       return;
     }
     if (!this.want(key)) return;
-    const restore = this.view.jobs.findLast((j) => j.purpose.key.startsWith(`wt-restore:${name}:`) && succeeded(j));
+    const restore = this.jobsKeyed(`wt-restore:${name}:`).findLast((j) => succeeded(j));
     const failed = restore && this.out<{ buildFailed?: string }>(restore).buildFailed;
     const message = failed
       ? `Your worktree, at the same path, is now on a tree for a ${build} build compiled locally, but that build failed (${failed}): your commits may be what doesn't compile. Run \`./mach build\` to see the errors, fix them (amend the commit that has them), and build again. Then carry on from where you stopped, and end with the JSON report.`
@@ -2144,7 +2354,7 @@ class Planner {
     const removed = session && removedWorktree(this.view, session.cwd);
     if (!removed) return false;
     // One restore of it at a time (a retry of an earlier one may still run).
-    if (this.view.jobs.some((j) => !j.end && j.purpose.key.startsWith(`wt-restore:${removed}:`))) return true;
+    if (this.jobs.running.some((j) => j.purpose.key.startsWith(`wt-restore:${removed}:`))) return true;
     const removal = this.view.jobs.findLast((j) => isRemoval(j.purpose.key, removed) && succeeded(j))!;
     const build = this.itemBuild(item);
     if (!this.view.byKey.has(`wt-restore:${removed}:${removal.job}:v3`) && this.ctx.claimWorktree && !this.ctx.claimWorktree(`wt-restore:${removed}`, build)) return true;
@@ -2296,7 +2506,7 @@ class Planner {
         const open = Object.values(this.s.items).filter((i) => i.id !== item.id && !SETTLED.includes(i.state) && this.view.byKey.get(`wt:${i.id}${this.itemEpoch(i.id)}`)?.some((j) => !j.end || succeeded(j)));
         const planned = [...this.startedKeys].filter((k) => k.startsWith("wt:i-")).length;
         if (open.length + planned >= (this.config.maxWorktrees ?? (this.ctx.freeDiskGB === undefined ? this.config.maxAgents : Infinity))) return;
-        const making = this.view.jobs.filter((j) => j.purpose.key.startsWith("wt:i-") && !j.end).length + planned;
+        const making = this.jobsKeyed("wt:i-").filter((j) => !j.end).length + planned;
         if (this.ctx.freeDiskGB !== undefined && this.ctx.freeDiskGB - (making + 1) * WORKTREE_GB < MIN_FREE_GB) return;
       }
       const wt = this.want(`wt:${item.id}${e}`, () => this.worktree(`${this.s.id}-${item.id}${e.replace("@", "-")}`, { item: item.id }));
@@ -2483,7 +2693,7 @@ class Planner {
       path = this.out<{ path: string }>(made).path;
       const tag = `${item.id}${e}-${shortHash([author.job]).slice(0, 4)}`;
       const mine = (key: string) => key.includes(tag) || key.includes(`:${item.id}${e}:${author.job}`) || key.includes(`${own}${shortHash([author.job]).slice(0, 4)}`);
-      if (this.view.jobs.some((j) => !j.end && j.cwd === path && !mine(j.purpose.key))) return wait;
+      if (this.jobs.running.some((j) => j.cwd === path && !mine(j.purpose.key))) return wait;
       const pushCommits = this.tryWithBranch();
       if (pushCommits === null) return wait;
       // Under them, the stack's patches under its own (other fixes it's built on, landed ones central doesn't have yet).
@@ -2493,7 +2703,7 @@ class Planner {
       const all = [...under, ...commits.filter((c) => !under.some((u) => u.startsWith(c) || c.startsWith(u)))];
       const h = under.length ? `${tag}-${shortHash(under).slice(0, 4)}` : tag;
       // An earlier attempt's conflict (without them, or under others since): this one stands for it.
-      for (const n of this.s.needsUser) if (n.item === item.id && this.view.jobs.some((j) => j.job === n.job && j.purpose.key.startsWith(`resolve:asked:try-${tag}`) && !j.purpose.key.startsWith(`resolve:asked:try-${h}:`))) this.clear(n.key);
+      for (const n of this.s.needsUser) if (n.item === item.id && this.jobsKeyed(`resolve:asked:try-${tag}`).some((j) => j.job === n.job && !j.purpose.key.startsWith(`resolve:asked:try-${h}:`))) this.clear(n.key);
       const onTop = this.onTop({ id: "asked", wt: path, where: under.length ? "the stack's patches under its own" : "central" }, h, `${this.s.id}-asked-${tag.replace(/^i-/, "")}`, this.config.baseRef, all.length ? [{ item, commits: all }] : [], pushCommits?.shas ?? []);
       if (!onTop) return wait;
       branch = onTop.branch;
@@ -2673,7 +2883,7 @@ class Planner {
     // one an earlier run's lint raised (its author fixed it since).
     for (const l of lints) this.clear(`failed:${l.job.job}`);
     for (const n of this.s.needsUser) {
-      if (n.item === item.id && n.key === `failed:${n.job}` && this.view.jobs.find((j) => j.job === n.job)?.purpose.what === "lint") this.clear(n.key);
+      if (n.item === item.id && n.key === `failed:${n.job}` && this.jobById(n.job)?.purpose.what === "lint") this.clear(n.key);
     }
     const reviewed = () => {
       if (!WITH_PATCHES.includes(item.state) || item.state === "addressing review comments") this.setItem(item.id, "reviewed");
@@ -2697,7 +2907,7 @@ class Planner {
     // The same commits a critical review already found problems in: another review would say the same. You decide.
     // Since your last message to its author (or its start): what you told it may answer those findings.
     const since = this.authorJobs(item.id).findLast((j) => j.purpose.reason === "initial" || j.purpose.reason === "start" || j.purpose.reason === "continue")?.startedAt ?? 0;
-    const prior = patches.map((p) => this.view.jobs.filter((j) => j.purpose.what === "review" && j.purpose.patch === p.id && j.purpose.sha === p.sha && j.purpose.key !== `review:${p.id}:${author.job}` && j.startedAt > since && succeeded(j)).at(-1));
+    const prior = patches.map((p) => this.jobsOf("review").filter((j) => j.purpose.patch === p.id && j.purpose.sha === p.sha && j.purpose.key !== `review:${p.id}:${author.job}` && j.startedAt > since && succeeded(j)).at(-1));
     // Once submitted, nits don't count: only must-fix findings make it a question for you.
     const submitted = patches.some((p) => this.s.patches[p.id]?.revision !== undefined);
     const blocking = (j: JobRecord) => {
@@ -2857,7 +3067,7 @@ class Planner {
       }
       // Its worktree goes too (the request's end would remove it), unless a job still runs in it.
       const wt = this.view.byKey.get(`wt:${st.id}`)?.find(succeeded);
-      if (wt && !this.view.jobs.some((r) => r.end === undefined && r.cwd.startsWith(st.worktree))) {
+      if (wt && !this.jobs.running.some((r) => r.cwd.startsWith(st.worktree))) {
         const { name } = this.out<{ name: string }>(wt);
         this.want(`remove:${name}`, () => this.cli("remove", "worktree.ts", ["remove", name], { cwd: this.config.firefoxRepo }));
       }
@@ -3034,7 +3244,7 @@ class Planner {
   // A plan request whose items are still to come: its plan waits for you, or its agent is writing it.
   private planPending(): boolean {
     if (this.s.kind !== "plan") return false;
-    return this.s.needsUser.some((n) => n.key.startsWith("recovery:")) || this.view.jobs.some((j) => j.name === "recover" && !j.end);
+    return this.s.needsUser.some((n) => n.key.startsWith("recovery:")) || this.jobs.running.some((j) => j.name === "recover");
   }
 
   private stacks(): void {
@@ -3045,7 +3255,7 @@ class Planner {
     // A stack review's ⚑ about an item whose author has run since (your message, or a later finding's question) is
     // answered by that run: the stack's next review says what's left.
     for (const n of this.s.needsUser.filter((x) => x.key.startsWith("stack-review:") && x.item !== undefined)) {
-      if (this.view.jobs.some((j) => j.item === n.item && j.purpose.what === "author" && j.startedAt > Date.parse(n.since))) this.clear(n.key);
+      if (this.jobsOf("author").some((j) => j.item === n.item && j.startedAt > Date.parse(n.since))) this.clear(n.key);
     }
     for (const info of this.stackInfos.values()) this.buildStack(info);
     const items = Object.values(this.s.items);
@@ -3068,7 +3278,7 @@ class Planner {
     const { id, hash, code } = info;
     // The ⚑s of an earlier version of this stack (its patches changed since) ask nothing anymore.
     for (const n of this.s.needsUser) {
-      const job = n.job === undefined ? undefined : this.view.jobs.find((j) => j.job === n.job);
+      const job = n.job === undefined ? undefined : this.jobById(n.job);
       // Only the jobs keyed by the stack's hash or code: effort, sync, reviewers… have keys of their own.
       const versioned = job?.purpose.stack === id && new RegExp(`^(assemble|deps|order|reorder|resolve|review-stack|summary|plan:verify):${id}:[0-9a-f]{10}`).test(job.purpose.key);
       if (versioned && !job.purpose.key.includes(`:${hash}`) && !job.purpose.key.includes(`:${code}`)) this.clear(n.key);
@@ -3092,10 +3302,10 @@ class Planner {
     const plain = this.view.byKey.get(`assemble:${id}:${hash}`)?.find(succeeded);
     const stopped = plain !== undefined && this.out<{ conflict?: unknown }>(plain).conflict !== undefined;
     // Once one such assembly went through, it stands: the stack is ordered from there.
-    const done = this.view.jobs.findLast((j) => j.purpose.key.startsWith(`assemble:${id}:${hash}:deps-`) && !j.purpose.key.includes(":after:") && succeeded(j) && this.out<{ conflict?: unknown }>(j).conflict === undefined);
+    const done = this.jobsKeyed(`assemble:${id}:${hash}:deps-`).findLast((j) => !j.purpose.key.includes(":after:") && succeeded(j) && this.out<{ conflict?: unknown }>(j).conflict === undefined);
     const key = done?.purpose.key ?? `assemble:${id}:${hash}${stopped && ordered.join() !== Object.values(plain.purpose.patches ?? {}).join() ? `:deps-${shortHash(ordered).slice(0, 6)}` : ""}`;
     const sources = (key.includes(":deps-") ? ordered : before).map((pid) => info.patches.find((p) => p.id === pid)!.source);
-    const reassembly = this.view.jobs.some((j) => j.purpose.what === "assemble" && j.purpose.stack === id && j.purpose.key !== key && !j.purpose.key.startsWith(`${key}:after:`));
+    const reassembly = this.jobsOf("assemble").some((j) => j.purpose.stack === id && j.purpose.key !== key && !j.purpose.key.startsWith(`${key}:after:`));
     // Rebuilt from its authors' commits, each keeps what the stack's commit had: its bug, its Differential Revision.
     // And the latest resolution of its conflict with the base, which a rebuild meeting it again picks instead.
     const resolutions = new Map<string, string>();
@@ -3125,9 +3335,9 @@ class Planner {
     // The conflict an earlier assembly left in progress, the stack changed before its resolve-conflict ran: aborted
     // first, or every assembly after it finds it there. Once its resolve-conflict, if one runs, has ended.
     if (!this.view.byKey.get(key)?.some(succeeded)) {
-      const last = this.view.jobs.findLast((j) => j.purpose.what === "assemble" && j.purpose.stack === id && succeeded(j));
+      const last = this.jobsOf("assemble").findLast((j) => j.purpose.stack === id && succeeded(j));
       if (last && this.out<{ conflictLeft?: boolean }>(last).conflictLeft) {
-        if (this.view.jobs.some((j) => j.purpose.what === "resolve" && j.purpose.stack === id && !j.end)) return;
+        if (this.jobsOf("resolve").some((j) => j.purpose.stack === id && !j.end)) return;
         if (!this.want(`abort:${last.job}`, () => this.cli("abort", "sh", ["-c", ABORT_CHERRY_PICK], { cwd: wt, purpose: { stack: id } }))) return;
       }
     }
@@ -3295,7 +3505,7 @@ class Planner {
     // A patch that landed since the stack was assembled made no commit when it was reordered, onto a base that has it
     // now: it leaves the order, the branch having no commit for it (its import matches commits to patches by position).
     const landedOut = new Set(
-      this.view.jobs.filter((j) => j.purpose.key.startsWith(`reorder:${id}:${hash}:`) && succeeded(j)).flatMap((j) => this.out<{ empty?: string[] }>(j).empty ?? []),
+      this.jobsKeyed(`reorder:${id}:${hash}:`).filter((j) => succeeded(j)).flatMap((j) => this.out<{ empty?: string[] }>(j).empty ?? []),
     );
     const order = ranked.filter((pid) => !(landingState(this.s, this.s.patches[pid]).landed && [this.s.patches[pid].sha, info.patches.find((p) => p.id === pid)!.source].some((sha) => among(landedOut, sha))));
     if (!prev || prev.order.join() !== order.join() || prev.worktree !== wt || prev.branch !== info.branch) {
@@ -3481,7 +3691,7 @@ class Planner {
       const theirs = codes(prev);
       if (!theirs || theirs.join() !== mine.join()) return false;
       if (prev.purpose.reason === "nits") return true;
-      const reviews = this.view.jobs.filter((j) => j.purpose.what === "review" && j.purpose.key.endsWith(`:${prev.job}`) && succeeded(j));
+      const reviews = this.jobsOf("review").filter((j) => j.purpose.key.endsWith(`:${prev.job}`) && succeeded(j));
       if (reviews.length) return reviews.every((r) => this.rep<ReviewPatchReport>(r).verdict === "ok");
     }
     return false;
@@ -3513,8 +3723,13 @@ class Planner {
   // A test the patch changes, or one its group fixes. Not the folder: a burndown's patches share one, and every
   // failure in it would go to its first patch's author.
   matchPatch(test: string, patches: PatchView[]): PatchView | undefined {
-    return patches.find((p) => this.patchFiles(p).includes(test) || (p.item !== undefined && this.s.items[p.item]?.group.tests.includes(test)));
+    return patches.find((p) => {
+      let tests = this.patchTests.get(p);
+      if (!tests) this.patchTests.set(p, (tests = new Set([...this.patchFiles(p), ...((p.item !== undefined && this.s.items[p.item]?.group.tests) || [])])));
+      return tests.has(test);
+    });
   }
+  private readonly patchTests = new Map<PatchView, Set<string>>();
 
   // Verified by the current plan's pushes; with none to make (you declined them, or the planner found the earlier ones
   // enough), by the stack's pushes already made, which must exist and be green.
@@ -3672,16 +3887,16 @@ class Planner {
     if (!job) return null;
     const changes = this.s.pushChanges[info.id]?.since === last ? this.s.pushChanges[info.id] : undefined;
     if (!changes) return null;
-    const pushedAt = this.view.jobs.find((j) => j.purpose.what === "push" && j.purpose.push === last)?.startedAt ?? 0;
+    const pushedAt = this.jobsOf("push").find((j) => j.purpose.push === last)?.startedAt ?? 0;
     // Running: its results so far.
-    const table = this.view.byKey.get(`try-table:${last}:final`)?.find(succeeded) ?? this.view.jobs.filter((j) => j.purpose.key.startsWith(`try-table:${last}:`) && succeeded(j)).at(-1);
+    const table = this.view.byKey.get(`try-table:${last}:final`)?.find(succeeded) ?? this.jobsKeyed(`try-table:${last}:`).filter((j) => succeeded(j)).at(-1);
     const running = p.progress ? `still running: ${p.progress.done} of ${p.progress.total} jobs done, ${p.progress.failures} failed so far` : "still running";
     const content = {
       previousPush: { id: last, rev: p.rev, url: p.url, result: p.result, summary: p.summary ?? running, resultsTable: table ? outPath(this.config, table.job) : undefined, triage: p.analysis },
       changes: changes.changes.map((c) => {
         const item = this.s.patches[c.patch].item;
         // Its author's runs since that push: why each ran, and what it said.
-        const runs = item === undefined ? [] : this.view.jobs.filter((j) => j.item === item && j.purpose.what === "author" && j.startedAt > pushedAt && succeeded(j));
+        const runs = item === undefined ? [] : this.jobsOf("author").filter((j) => j.item === item && j.startedAt > pushedAt && succeeded(j));
         return {
           ...c,
           title: this.s.patches[c.patch].title,
@@ -3800,7 +4015,7 @@ class Planner {
   }
 
   private standing(plan: JobRecord): boolean {
-    if (!plan.end || this.view.jobs.some((j) => !j.end && j.purpose.key.startsWith(`${plan.purpose.key}:`))) return true;
+    if (!plan.end || this.jobs.running.some((j) => j.purpose.key.startsWith(`${plan.purpose.key}:`))) return true;
     return debugPlanPushes(this.s, plan.purpose.key).some((p) => !p.withdrawn && p.declined !== "discarded");
   }
 
@@ -4118,7 +4333,7 @@ class Planner {
     // Those asked of you before the factory settled them itself: settled now, from what the flag and its author said.
     for (const n of this.s.needsUser.filter((x) => x.key.startsWith("disowned:") && x.action === "Its author says these try failures aren't its patch's" && x.item && x.job)) {
       const push = n.key.split(":")[1];
-      const job = this.view.jobs.find((j) => j.job === n.job);
+      const job = this.jobById(n.job);
       if (!this.s.pushes[push]?.rev || !job) continue;
       const { failures, answer } = disownedFlag(n.detail ?? "");
       const rep = this.rep<{ disagreement?: string; summary?: string }>(job);
@@ -4211,7 +4426,7 @@ class Planner {
       const n = (this.s.verifyAsked ?? []).indexOf(t.ask) + 1;
       if (!n) continue;
       // Pushes since its author answered (asks raised before "after" was recorded: its job's end).
-      const answered = t.after ? Date.parse(t.after) : (this.view.jobs.find((j) => j.job === t.job)?.end?.at ?? Date.parse(t.at));
+      const answered = t.after ? Date.parse(t.after) : (this.jobById(t.job)?.end?.at ?? Date.parse(t.at));
       const answering = Object.values(this.s.pushes).filter((p) => {
         const k = Number(/-ask(\d+)-/.exec(p.id)?.[1] ?? 0);
         return k >= n && p.rev && (this.view.pushedAt.get(p.id) ?? 0) > answered;
@@ -4267,7 +4482,11 @@ class Planner {
     const d = this.view.byKey.get(`dry-run:${push}`)?.find(succeeded);
     const commits = d ? this.out<DryRunResult>(d).commits : [];
     if (!commits.length) return this.s.stacks[stack].order.map((pid) => this.s.patches[pid]);
-    const at = (p: PatchView) => commits.findIndex((c) => [...(this.s.patchShas[p.id] ?? []), p.sha].some((sha) => sha.startsWith(c) || c.startsWith(sha)));
+    // The first commit that starts with one of its shas, or that one of them starts with.
+    const at = (p: PatchView) => {
+      const n = Math.min(patchPlace(commits, p.id, this.s.patchShas[p.id] ?? []), commitPlace(commits)(p.sha));
+      return n === Infinity ? -1 : n;
+    };
     return Object.values(this.s.patches)
       .map((p) => ({ p, n: at(p) }))
       .filter((x) => x.n >= 0)
@@ -4279,7 +4498,7 @@ class Planner {
     const d = this.view.byKey.get(`dry-run:${push}`)?.find(succeeded);
     // Every commit it has been from the one its author reported on (rebases and rewrites since keep the fix).
     const t = this.s.tryNeeded[pid];
-    const job = t && this.view.jobs.find((j) => j.job === t.job);
+    const job = t && this.jobById(t.job);
     const p = this.s.patches[pid];
     const reported = job && p.item ? this.rep<{ commits?: string[] }>(job).commits?.[patchIndex(this.s, p.item, job.job, pid)] : undefined;
     const hist = this.s.patchShas[pid] ?? [];
@@ -4359,14 +4578,14 @@ class Planner {
   // but those planned on their own (askedVerify).
   private openAsks(info: StackInfo): string[] {
     const planner = (t: string) => /^Verify the fix of .* found broken by it \(/.test(t) || /, whose author changed its code since its last try push \(/.test(t);
-    const ownPlan = (k: number) => this.view.jobs.some((j) => j.purpose.key.startsWith(`plan:verify:${info.id}:`) && j.purpose.key.includes(`:ask${k}`));
+    const ownPlan = (k: number) => this.jobsKeyed(`plan:verify:${info.id}:`).some((j) => j.purpose.key.includes(`:ask${k}`));
     return (this.s.verifyAsked ?? []).filter((t, i) => !planner(t) && !ownPlan(i + 1) && !this.pushedSinceAsk(info, i + 1) && !Object.values(this.s.pushes).some((p) => p.id.startsWith(`${info.id}-ask${i + 1}-`) && p.rev));
   }
 
   // Ask k came after the stack's latest verification plan (not one of an ask's) was planned: that plan doesn't carry it.
   // Before its first one, its first one carries it.
   private askedSinceVerifyPlan(info: StackInfo, k: number): boolean {
-    const plan = this.view.jobs.findLast((j) => j.purpose.key.startsWith(`plan:verify:${info.id}:`) && !/:ask\d+/.test(j.purpose.key));
+    const plan = this.jobsKeyed(`plan:verify:${info.id}:`).findLast((j) => !/:ask\d+/.test(j.purpose.key));
     return plan !== undefined && this.view.askedAt[k - 1] > plan.startedAt;
   }
 
@@ -4403,11 +4622,11 @@ class Planner {
       if (Object.values(this.s.pushes).some((p) => p.id.startsWith(all) && (p.rev || (p.declined !== undefined && !p.withdrawn && !p.replan)))) continue;
       // Its authors still at work (on more of what the last push found, or for you), or a failure no author owns waiting
       // for you: one push carries all their fixes.
-      if (info.patches.some((x) => this.authorJobs(x.item).some((j) => !j.end) || this.view.jobs.some((j) => j.purpose.what === "settle" && j.purpose.item === x.item && !j.end) || this.s.needsUser.some((n) => n.key.startsWith("disowned:") && n.item === x.item))) continue;
+      if (info.patches.some((x) => this.authorJobs(x.item).some((j) => !j.end) || this.jobsOf("settle").some((j) => j.purpose.item === x.item && !j.end) || this.s.needsUser.some((n) => n.key.startsWith("disowned:") && n.item === x.item))) continue;
       const plan = this.verifyPushes(info, ask);
       // Its planner found nothing in the stack fixes what the last push found: no push will verify those fixes. You
       // decide whether they land without it (or tell their authors).
-      const none = plan?.ids.length === 0 ? this.view.jobs.findLast((j) => j.purpose.key.startsWith(`plan:verify:${info.id}:`) && j.purpose.key.includes(`:ask${n}`) && succeeded(j)) : undefined;
+      const none = plan?.ids.length === 0 ? this.jobsKeyed(`plan:verify:${info.id}:`).findLast((j) => j.purpose.key.includes(`:ask${n}`) && succeeded(j)) : undefined;
       if (none && this.rep<PlanTryPushesReport>(none).pushes.length === 0) {
         const how = (this.rep<PlanTryPushesReport>(none).regressions ?? []).map((x) => x.how).join(" ");
         for (const x of info.patches) {
@@ -4468,7 +4687,7 @@ class Planner {
   // of DEBUG commits: its author reads them) is read once it finished with failures.
   private recordFailing(): void {
     for (const p of Object.values(this.s.pushes)) {
-      const reads = this.view.jobs.filter((j) => j.purpose.key.startsWith(`try-table:${p.id}:`));
+      const reads = this.jobsKeyed(`try-table:${p.id}:`);
       const others = [...reads.map((j) => j.purpose.key), ...[...this.startedKeys].filter((k) => k.startsWith(`try-table:${p.id}:`))].filter((k) => k !== `try-table:${p.id}:final`);
       if (!others.length && p.rev && p.result === "failures") this.want(`try-table:${p.id}:final`, () => this.cli("try-table", "failures.ts", ["try-table", p.rev!], { purpose: { push: p.id } }));
       // While it runs, read again every 10 min as its jobs finish, for its row: triage still reads its early and final
@@ -4485,22 +4704,11 @@ class Planner {
 
   private recordTable(push: PushId, run: string, t: TryTable): void {
     const p = this.s.pushes[push];
-    const byTest = new Map<string, TryRow[]>();
-    for (const row of t.rows.filter((x) => x.result === "fail")) byTest.set(row.test, [...(byTest.get(row.test) ?? []), row]);
-    const failing = [...byTest].sort(([a], [b]) => a.localeCompare(b)).map(([test, rows]) => {
-      const passed = new Set(rows.flatMap((x) => x.passTaskIds ?? [])).size;
-      return {
-        test,
-        configs: [...new Set(rows.map((x) => x.config))].sort(),
-        jobs: new Set(rows.flatMap((x) => x.taskIds)).size,
-        ...(passed ? { passed } : {}),
-        failures: [...new Set(rows.flatMap((x) => x.failures))].slice(0, 3).map((f) => f.slice(0, 300)),
-        ...(rows.every((x) => x.passedOnRerun) ? { intermittent: true as const } : {}),
-      };
-    });
-    if (p.failing && JSON.stringify(p.failing) === JSON.stringify(failing)) return;
+    const { failing, json } = failingOf(t);
+    if (p.failing && JSON.stringify(p.failing) === json) return;
     this.event(this.ev("try-tests", { push, run, failing }));
   }
+
 
   private routeTryFailures(push: PushId, patches: PatchView[]): void {
     const p = this.s.pushes[push];
@@ -4749,7 +4957,7 @@ class Planner {
     const [metaProduct, metaComponent] = drafted.length === 1 ? drafted[0].split("\n") : ["Testing", harness];
     // Fields you had its agent change stay: its component only if your comment on the draft changed it.
     const current = this.s.metaBug?.draft;
-    const yours = this.view.jobs.some((j) => j.purpose.what === "meta-draft" && j.purpose.key.includes(":revise:") && succeeded(j) && this.rep<{ component?: string }>(j).component);
+    const yours = this.jobsOf("meta-draft").some((j) => j.purpose.key.includes(":revise:") && succeeded(j) && this.rep<{ component?: string }>(j).component);
     if (current && !yours && (current.product !== metaProduct || current.component !== metaComponent)) {
       this.event(this.ev("meta-bug", { bug: this.s.metaBug!.bug, draft: { ...current, product: metaProduct, component: metaComponent } }));
     }
@@ -4781,7 +4989,7 @@ class Planner {
     });
     const files = [{ path: file, content: JSON.stringify(patches, null, 2) + "\n" }];
     // The session that wrote it, which keeps what you asked of it.
-    const latest = this.view.jobs.findLast((j) => j.purpose.what === "meta-draft" && j.purpose.stack === st.id && j.sessionId && succeeded(j));
+    const latest = this.jobsOf("meta-draft").findLast((j) => j.purpose.stack === st.id && j.sessionId && succeeded(j));
     // Its session, your comments in it, only if this version of the prompt started it.
     const last = latest && this.view.jobs.find((j) => j.sessionId === latest.sessionId)?.purpose.reason === version ? latest : undefined;
     if (last) {
@@ -4852,7 +5060,7 @@ class Planner {
       if (this.s.step !== "submit" && !after && this.stackInfos.get(st.id)?.ready) this.reviewers(st, this.stepEpoch("stack"));
       if (!st.submitCopied || this.ctx.now - Date.parse(st.submitCopied) > SUBMIT_WATCH_MS) continue;
       if (this.submitDone(st)) continue;
-      const imports = this.view.jobs.filter((j) => j.purpose.what === "import-submit" && j.purpose.stack === st.id);
+      const imports = this.jobsOf("import-submit").filter((j) => j.purpose.stack === st.id);
       const last = imports.at(-1);
       // The page's moz-phab run ended well: its revisions are on the branch now, read once.
       const ran = this.ranSubmit(st);
@@ -4874,7 +5082,7 @@ class Planner {
   // The page's moz-phab submit of the stack that ended well since you last copied or ran its command.
   private ranSubmit(st: StackView): JobRecord | undefined {
     const copied = Date.parse(st.submitCopied!);
-    return this.view.jobs.findLast((j) => j.purpose.what === "mozphab" && j.purpose.stack === st.id && j.name.startsWith("moz-phab submit") && j.end && j.end.at >= copied && j.end.exitCode === 0);
+    return this.jobsOf("mozphab").findLast((j) => j.purpose.stack === st.id && j.name.startsWith("moz-phab submit") && j.end && j.end.at >= copied && j.end.exitCode === 0);
   }
 
   // Done once what you submitted is there (revisions it didn't have when you copied the command) and moz-phab is done
@@ -4882,7 +5090,7 @@ class Planner {
   // submit wouldn't get theirs.
   private submitDone(st: StackView): boolean {
     const copied = Date.parse(st.submitCopied!);
-    const imports = this.view.jobs.filter((j) => j.purpose.what === "import-submit" && j.purpose.stack === st.id);
+    const imports = this.jobsOf("import-submit").filter((j) => j.purpose.stack === st.id);
     const reads = imports.filter((j) => j.startedAt >= copied && succeeded(j)).map((j) => JSON.stringify(this.out<ImportedCommit[]>(j).map((c) => [c.sha, c.revision])));
     const gained = st.order.some((pid) => this.s.patches[pid].submittedAt !== undefined && Date.parse(this.s.patches[pid].submittedAt!) >= copied);
     const ran = this.ranSubmit(st);
@@ -4896,7 +5104,7 @@ class Planner {
     if (!st?.submitCopied || this.ctx.now - Date.parse(st.submitCopied) > SUBMIT_HOLD_MS) return false;
     // The page ran it, and it ended: moz-phab is done with the branch.
     const copied = Date.parse(st.submitCopied);
-    if (this.view.jobs.some((j) => j.purpose.what === "mozphab" && j.purpose.stack === st.id && j.end && j.end.at >= copied)) return false;
+    if (this.jobsOf("mozphab").some((j) => j.purpose.stack === st.id && j.end && j.end.at >= copied)) return false;
     // Each with its revision: moz-phab rewrote them all already.
     return !this.submitDone(st) && !st.order.every((pid) => this.s.patches[pid].revision !== undefined);
   }
@@ -4995,13 +5203,13 @@ class Planner {
       // Verified before this step (requests from before 2026-10-19 kept "in try").
       for (const p of patches) if (p.item && this.s.items[p.item]?.state === "in try") this.setItem(p.item, "in stack");
       // A try branch (the stack plus the DEBUG commit) was checked out in its worktree.
-      if (this.view.jobs.some((j) => j.purpose.what === "try-branch" && j.purpose.stack === st.id)) {
+      if (this.jobsOf("try-branch").some((j) => j.purpose.stack === st.id)) {
         if (!this.want(`checkout:${st.id}${e}`, () => this.cli("checkout", "git", ["checkout", st.branch], { cwd: st.worktree, purpose: { stack: st.id } }))) continue;
       }
       const rv = this.reviewers(st, e);
       if (!rv) continue;
       const pushes = Object.values(this.s.pushes).filter((p) => this.view.byKey.get(`dry-run:${p.id}`)?.some((j) => j.purpose.stack === st.id));
-      const latestPlan = this.view.jobs.filter((j) => j.purpose.what === "plan-pushes" && j.purpose.stack === st.id).at(-1);
+      const latestPlan = this.jobsOf("plan-pushes").filter((j) => j.purpose.stack === st.id).at(-1);
       const planned = pushes.filter((p) => p.declined === undefined && latestPlan && (this.view.byKey.get(`dry-run:${p.id}`)?.[0].startedAt ?? 0) >= latestPlan.startedAt);
       // A latest plan with nothing left to push (declined, or none needed) left it to the pushes already made.
       const current = planned.length ? planned : pushes.filter((p) => p.rev);
@@ -5021,7 +5229,7 @@ class Planner {
         continue;
       }
       // Earlier checks' failures are answered by this one.
-      for (const n of this.s.needsUser) if (n.key.startsWith("failed:") && n.stack === st.id && this.view.jobs.find((j) => j.job === n.job)?.purpose.what === "check") this.clear(n.key);
+      for (const n of this.s.needsUser) if (n.key.startsWith("failed:") && n.stack === st.id && this.jobById(n.job)?.purpose.what === "check") this.clear(n.key);
       // Submitted only once you approved each patch it sends, in stack-viewer: until then, that's what it asks.
       const waiting = unapproved(patches, this.ctx.fingerprint);
       const approveKey = `approve:${st.id}:${shortHash(waiting.map((p) => `${p.id}=${p.sha}`)).slice(0, 8)}`;
@@ -5052,7 +5260,7 @@ class Planner {
   // 9. Review comments (highest priority)
 
   pollDue(): boolean {
-    const polls = this.view.jobs.filter((j) => j.purpose.what === "poll");
+    const polls = [...this.jobsOf("poll")];
     const last = polls.at(-1);
     if (last && !last.end) return false;
     // You asked: whether you're present or not.
@@ -5078,10 +5286,10 @@ class Planner {
     const revisions = Object.values(this.s.patches).filter((p) => p.revision !== undefined && !(this.s.landedAt[p.id] && this.ctx.now - Date.parse(this.s.landedAt[p.id]) > 24 * HOUR));
     if (this.s.step === "done" && (!this.s.finishedAt || this.ctx.now - Date.parse(this.s.finishedAt) > 3 * 24 * HOUR)) return;
     if (revisions.length === 0 || !this.pollDue()) return;
-    const n = this.view.jobs.filter((j) => j.purpose.what === "poll").length;
+    const n = [...this.jobsOf("poll")].length;
     const ds = revisions.map((p) => p.revision!).sort((a, b) => a - b);
     // What the last poll read: revisions Phabricator hasn't modified since aren't read again.
-    const last = this.view.jobs.filter((j) => j.purpose.what === "poll" && succeeded(j)).at(-1);
+    const last = this.jobsOf("poll").filter((j) => succeeded(j)).at(-1);
     this.want(`poll:${n}`, () => this.cli("poll", "phab.ts", ["poll", ...ds.map((d) => `D${d}`), ...(last ? ["--previous", outPath(this.config, last.job)] : [])], { priority: REVIEW_PRIORITY }));
   }
 
@@ -5103,7 +5311,7 @@ class Planner {
     this.pollPhab();
     // Patches submitted before the rest (some bugs still to file) are in review too: their reviews are answered.
     if (this.s.step !== "review comments" && this.s.step !== "landing" && !revisions.some((p) => p.review !== undefined)) return;
-    const lastPoll = this.view.jobs.filter((j) => j.purpose.what === "poll" && succeeded(j)).at(-1);
+    const lastPoll = this.jobsOf("poll").filter((j) => succeeded(j)).at(-1);
     for (const n of this.s.needsUser.filter((x) => x.key.startsWith("resubmit:"))) {
       // Its author dropped it (its revision to abandon): nothing to resubmit.
       if (n.patch !== undefined && this.s.patches[n.patch] && droppedPatch(this.s, this.s.patches[n.patch])) {
@@ -5147,7 +5355,7 @@ class Planner {
       if (!waiting) continue;
       // You dismissed asking to resubmit that same change: not asked again until it changes (a rebase doesn't).
       const dismissed = Math.max(0, ...[...this.view.dismissed].filter(([k]) => k.startsWith("resubmit:") && this.view.flagPatch.get(k) === p.id).map(([, t]) => t));
-      const seen = this.view.jobs.filter((j) => j.purpose.what === "interdiff" && j.purpose.patch === p.id && succeeded(j) && j.end!.at <= dismissed).at(-1);
+      const seen = this.jobsOf("interdiff").filter((j) => j.purpose.patch === p.id && succeeded(j) && j.end!.at <= dismissed).at(-1);
       if (inter && seen && this.out<{ diff: string }>(seen).diff === this.out<{ diff: string }>(inter).diff) continue;
       if (inter && this.unsent(p, this.out<{ diff: string }>(inter).diff, this.answeredSinceSent(p))) {
         const stale = this.out<{ method?: string }>(inter).method === "context-changed";
@@ -5266,7 +5474,7 @@ class Planner {
     if (st.order.some((pid) => droppedPatch(this.s, this.s.patches[pid]))) return;
     // Its conflict came from rebuilding without them: it asks nothing, and runs again once they're in the stack.
     if (this.heldBack(st)) {
-      for (const n of this.s.needsUser) if (this.view.jobs.some((j) => j.job === n.job && j.purpose.key.startsWith(`resolve:${st.id}:review-${author.job.job}:`))) this.clear(n.key);
+      for (const n of this.s.needsUser) if (this.jobsKeyed(`resolve:${st.id}:review-${author.job.job}:`).some((j) => j.job === n.job)) this.clear(n.key);
       return;
     }
     // A commit the answer added (one split in two) goes in first (newPatches), where the stack's patches it comes before
@@ -5402,7 +5610,7 @@ class Planner {
   // commits, or what the push carries): the push branch is made again with those, and a conflict of theirs asks again.
   private staleDebugConflicts(): void {
     for (const n of this.s.needsUser) {
-      const job = n.job === undefined || n.item === undefined || !n.key.startsWith("failed:") ? undefined : this.view.jobs.find((j) => j.job === n.job);
+      const job = n.job === undefined || n.item === undefined || !n.key.startsWith("failed:") ? undefined : this.jobById(n.job);
       if (job?.purpose.what !== "resolve" || !job.purpose.key.includes(":try-")) continue;
       if (this.authorJobs(n.item!).some((a) => succeeded(a) && a.startedAt > job.startedAt)) this.clear(n.key);
     }
@@ -5601,7 +5809,7 @@ class Planner {
       const conflicted = (n: NeedsUser) => n.stack === st.id && n.key.startsWith("failed:") && n.action === "Conflict while adding new patches on top of the stack";
       // v3: with its landed patches (--landed), left out where central has them. v5: a new patch next to its fix's others.
       const key = `append:${st.id}:${h}:v5`;
-      for (const n of this.s.needsUser) if (conflicted(n) && !this.view.jobs.find((j) => j.job === n.job)?.purpose.key.includes(h)) this.clear(n.key);
+      for (const n of this.s.needsUser) if (conflicted(n) && !this.jobById(n.job)?.purpose.key.includes(h)) this.clear(n.key);
       // As in a review answer's rebuild: a conflict goes to resolve-conflict, then the rebuild is made again.
       const rewrite = (k: string) => {
         const e = this.rewriteEdits(`append-${st.id}-${h}`, all.map((p) => this.s.patches[p.id]));
@@ -5696,10 +5904,10 @@ class Planner {
         .filter((x) => x !== undefined);
       // The sheriff's comment may come a few minutes after the backout, and on one of its bugs only: theirs are asked
       // again every few minutes until it's on one of them.
-      const asked = this.view.jobs.filter((j) => j.purpose.key.startsWith(`backout-reason:${pid}:${at}:`));
+      const asked = [...this.jobsKeyed(`backout-reason:${pid}:${at}:`)];
       const last = asked.at(-1);
       const said = taken
-        .map((x) => this.view.jobs.findLast((j) => j.purpose.key.startsWith(`backout-reason:${x.id}:${this.s.reopened[x.id]}:`)))
+        .map((x) => this.jobsKeyed(`backout-reason:${x.id}:${this.s.reopened[x.id]}:`).at(-1))
         .map((j) => (j && succeeded(j) ? this.out<BugLandings[]>(j)[0]?.backout : undefined))
         .find((b) => b && Date.parse(b.t) >= Date.parse(at) - HOUR);
       if (!said) {
@@ -5757,7 +5965,7 @@ class Planner {
     for (const [item, { at, reason, patches }] of byItem) {
       const names = patches.map((p) => `D${p.revision} (${p.title})`).join(", ");
       // Its answer under a key of its own (one per patch, from before), or the fix's.
-      const earlier = this.view.jobs.findLast((j) => j.purpose.key.startsWith(`author:${item}${this.itemEpoch(item)}:backout:`) && j.purpose.key.endsWith(`:${at}`) && succeeded(j));
+      const earlier = this.jobsKeyed(`author:${item}${this.itemEpoch(item)}:backout:`).findLast((j) => j.purpose.key.endsWith(`:${at}`) && succeeded(j));
       const key = earlier?.purpose.key ?? `author:${item}${this.itemEpoch(item)}:backout:${at}`;
       const run = this.resumeAuthor(
         item,
@@ -5924,7 +6132,7 @@ class Planner {
       // A patch that switched between waiting for review and landable (h is of what makes them landable): the stack
       // goes on the latest central, where Lando lands them, even in the same order; one whose diff no longer applies
       // there is resolved, then asked to be resubmitted (reviewComments).
-      const switched = !this.view.jobs.some((j) => j.purpose.key.startsWith(`rewrite-land:${st.id}:${h}:v6`));
+      const switched = this.jobsKeyed(`rewrite-land:${st.id}:${h}:v6`).length === 0;
       if ((target.join() !== st.order.join() || rebased || switched || this.view.byKey.has(rwKey)) && !this.heldBack(st)) {
         // Landed patches get no edit.
         const e = this.rewriteEdits(`land-${st.id}-${h}`, target.map((pid) => this.s.patches[pid]));
@@ -6024,7 +6232,7 @@ class Planner {
       // Copied, the reorg is taken as run; Phabricator still having the old order at a check made since, it wasn't
       // (you answered No, or it failed): asked again, once per copy.
       const copied = Math.max(...[...this.view.dismissed].filter(([k]) => k === key(phab) || k.startsWith(`${key(phab)}:after-`)).map(([, t]) => t));
-      const checked = Number.isFinite(copied) && this.view.jobs.some((j) => j.purpose.what === "poll" && succeeded(j) && j.startedAt > copied);
+      const checked = Number.isFinite(copied) && this.jobsOf("poll").some((j) => succeeded(j) && j.startedAt > copied);
       const ask = this.reorgAsk(st, checked ? `${key(phab)}:after-${copied}` : key(phab));
       stale(ask);
       this.raise(ask, { action: "Stack reordered: Phabricator has its submitted patches in another order", detail: checked ? "Phabricator still has the old order: run moz-phab reorg on them so it has the stack's order." : "Run moz-phab reorg on them so Phabricator has the stack's order.", stack: st.id });
@@ -6089,7 +6297,7 @@ class Planner {
   private worktreeUsed(path: string): boolean {
     return (
       pushWaitsIn(this.s, this.view, path) ||
-      this.view.jobs.some((r) => r.end === undefined && (r.cwd === path || r.cwd?.startsWith(`${path}/`))) ||
+      this.jobs.running.some((r) => r.cwd === path || r.cwd?.startsWith(`${path}/`)) ||
       this.actions.some((a) => a.type === "start" && (a.plan.cwd === path || a.plan.cwd?.startsWith(`${path}/`)))
     );
   }
@@ -6097,8 +6305,9 @@ class Planner {
   // Picked by the loop to make room in the pool for an item that needs one, and still idle; a moved item's included.
   // A finished request's too: the loop picks those unused the longest, and theirs would stay picked, never removed.
   private evictPicked(): void {
+    if (!this.ctx.evicting?.size) return;
     for (const w of itemWorktrees(this.s, this.view, this.config.worktreesDir).filter((w) => w.idle && this.ctx.evicting?.has(w.name) && !this.worktreeUsed(join(this.config.worktreesDir, w.name)))) {
-      const restore = this.view.jobs.findLast((r) => r.purpose.key.startsWith(`wt-restore:${w.name}:`) && succeeded(r));
+      const restore = this.jobsKeyed(`wt-restore:${w.name}:`).findLast((r) => succeeded(r));
       this.want(restore ? `remove:${w.name}:after:${restore.job}` : `remove:${w.name}`, () => this.cli("remove", "worktree.ts", ["remove", w.name], { cwd: this.config.firefoxRepo, item: w.item, purpose: { item: w.item } }));
     }
   }
@@ -6106,7 +6315,7 @@ class Planner {
   private pruneWorktrees(): void {
     const used = (path: string) => this.worktreeUsed(path);
     this.evictPicked();
-    for (const j of this.view.jobs.filter((j) => j.purpose.what === "worktree" && succeeded(j))) {
+    for (const j of this.jobsOf("worktree").filter(succeeded)) {
       const { name, path } = this.out<{ name: string; path: string }>(j);
       const item = j.purpose.item === undefined ? undefined : this.s.items[j.purpose.item];
       const landed = (i: ItemView) => {
@@ -6120,7 +6329,7 @@ class Planner {
       // Brought back for an author you sent to it (a closed item you resume or restart): kept for it.
       if (item && waitedFor(this.s, this.view, item.id)) continue;
       // Restored since: the latest restore decides, and its removal has a key of its own.
-      if (this.view.jobs.some((r) => r.purpose.key.startsWith(`wt-restore:${name}:`) && succeeded(r) && r.startedAt > j.startedAt)) continue;
+      if (this.jobsKeyed(`wt-restore:${name}:`).some((r) => succeeded(r) && r.startedAt > j.startedAt)) continue;
       const key = j.purpose.key.startsWith("wt-restore:") ? `remove:${name}:after:${j.job}` : `remove:${name}`;
       this.want(key, () => this.cli("remove", "worktree.ts", ["remove", name], { cwd: this.config.firefoxRepo, ...(item ? { item: item.id, purpose: { item: item.id } } : {}) }));
     }

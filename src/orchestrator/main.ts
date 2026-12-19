@@ -199,18 +199,20 @@ export class Orchestrator {
   }
 
   // A finished job's output and report never change: read once, not at every planning pass.
-  private readonly endedFiles = new Map<string, unknown>();
-  private ended<T>(s: RequestState, job: JobId, what: string, read: () => T): T {
+  private readonly endedFiles = { out: new Map<JobId, unknown>(), report: new Map<JobId, unknown>() };
+  private ended<T>(s: RequestState, job: JobId, what: "out" | "report", read: () => T): T {
     if (s.jobs[job]?.endedAt === undefined) return read();
-    const key = `${what} ${job}`;
-    if (this.endedFiles.has(key)) return this.endedFiles.get(key) as T;
+    const files = this.endedFiles[what];
+    if (files.has(job)) return files.get(job) as T;
     const value = read();
     // Nothing yet (written after its end, by hand or a repair): read again next time.
-    if (value !== undefined && value !== "") this.endedFiles.set(key, value);
+    if (value !== undefined && value !== "") files.set(job, value);
     return value;
   }
 
   private ctx(s: RequestState, view: View): Ctx {
+    // The other requests' items by test, read once per next(): it asks for test after test.
+    let byTest: Map<string, { r: RequestState; item: RequestState["items"][string] }[]> | undefined;
     return {
       config: this.config,
       now: this.now(),
@@ -235,10 +237,14 @@ export class Orchestrator {
       testElsewhere: (test, request) => {
         const self = this.load(request).s;
         const related = (r: RequestState) => r.id === self.splitFrom || r.splitFrom === request;
-        return this.requests()
-          .filter((id) => id !== request)
-          .map((id) => this.load(id).s)
-          .find((r) => r.step !== "done" && r.kind !== "unrouted" && Object.values(r.items).some((i) => (i.state !== "handed back" || related(r)) && i.group.tests.includes(test)))?.id;
+        if (!byTest) {
+          byTest = new Map();
+          for (const r of this.requests().map((id) => this.load(id).s)) {
+            if (r.step === "done" || r.kind === "unrouted") continue;
+            for (const item of Object.values(r.items)) for (const t of new Set(item.group.tests)) byTest.set(t, [...(byTest.get(t) ?? []), { r, item }]);
+          }
+        }
+        return byTest.get(test)?.find(({ r, item }) => r.id !== request && (item.state !== "handed back" || related(r)))?.r.id;
       },
     };
   }
