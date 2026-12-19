@@ -268,6 +268,30 @@ describe("Orchestrator", () => {
     }
   });
 
+  it("a stop click returns at once; the job's end is recorded, cancelled, once its process is gone", async () => {
+    const { root, config, o } = setup({ maxAgents: 0, maxBuilds: 0 });
+    try {
+      add(config.stateDir, { type: "request-created", request: "r-a", kind: "burndown", text: "", folder: "a" });
+      // A command that ignores SIGTERM: killed 5 s later.
+      const job = startJob(config.stateDir, { cmd: ["sh", "-c", "trap '' TERM; sleep 30"], cwd: root, kind: "script", name: "stubborn" }, { job: "j-stubborn" });
+      add(config.stateDir, { type: "job-started", request: "r-a", job: job.job, kind: "script", name: "stubborn", pid: job.pid, pidStartTime: job.pidStartTime, cmd: [], cwd: root, codeVersion: "t", purpose: { key: "k", what: "unknown" } } as EventInput);
+      while (groupMembers(job.pid, job.pidStartTime).length < 2) await new Promise((r) => setTimeout(r, 20));
+      await o.startup();
+      appendCommand(config.stateDir, { cmd: "stop", request: "r-a", job: job.job });
+      const clicked = Date.now();
+      await o.tick();
+      assert.ok(Date.now() - clicked < 1000, `the click took ${Date.now() - clicked} ms`);
+      const finished = () => readEvents(config.stateDir, "r-a").filter((e): e is Extract<Event, { type: "job-finished" }> => e.type === "job-finished" && e.job === job.job);
+      assert.deepEqual(finished(), []);
+      while (!finished().length) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(finished()[0].error, CANCELLED);
+      assert.deepEqual(groupMembers(job.pid, job.pidStartTime), []);
+    } finally {
+      o.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("shows a request it can't plan on its page, once per error, and goes on with the others", async () => {
     const { root, config, o } = setup();
     try {

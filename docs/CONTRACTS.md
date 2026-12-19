@@ -34,6 +34,7 @@ jobs/<jobId>/out.log              # stdout (a CLI's JSON, or claude's stream-jso
 jobs/<jobId>/err.log
 jobs/<jobId>/pid.json             # {pid, pidStartTime}, written when the job starts
 jobs/<jobId>/exit.json            # {exitCode, endedAt}, written by the wrapper when the job ends
+jobs/<jobId>/cancel.json          # {error, exitCode?}: a job being stopped (your stop, an orphan); its end is recorded with them
 jobs/<jobId>/net.jsonl            # every network request the job made (FACTORY_NET_LOG), shown in the request's profile
 requests/<requestId>/artifacts/   # the request's own artifacts
 allow-push/<sessionId>            # the one try push you allowed an author session (src/agents/no-push.ts)
@@ -157,6 +158,8 @@ worth keeping is outside it.
   `pidStartTime` from `/proc/<pid>/stat` decide whether a job is still alive.
 - Job status is running, finished, lost (no process, no `exit.json`) or **orphaned** (the wrapper died but the command
   is still running). An orphaned job is cancelled before any retry, so two agents never share a worktree.
+- Stopping a job doesn't wait for it: SIGTERM to its group, SIGKILL 5 s later if anything is left, and its end is
+  recorded once its process is gone.
 
 ## CLIs (`src/cli/<tool>.ts`)
 

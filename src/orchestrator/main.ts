@@ -297,6 +297,9 @@ export class Orchestrator {
           this.fail(id, job, "orphaned at restart: cancelled, the step starts again");
         } else if (status.state === "lost") {
           lost.push([id, job]);
+        } else if (status.state === "running" && readCancel(this.config.stateDir, job)) {
+          // Being stopped when the factory went down: stopped again.
+          this.cancel(job, readCancel(this.config.stateDir, job)!);
         }
       }
     }
@@ -385,13 +388,9 @@ export class Orchestrator {
           if (inWorktree(this.config, e.plan) || e.plan.kind === "agent") this.deferred.push({ request: e.request ?? loaded!.s.id, plan: e.plan });
           else this.start(e.request ?? loaded!.s.id, e.plan);
           break;
-        case "cancel": {
-          const exit = await cancelJob(this.config.stateDir, e.job);
-          const { s, view } = this.load(e.request);
-          const rec = view.jobs.find((j) => j.job === e.job);
-          if (rec && !rec.end) finishJob(this.deps, s, view, rec, { exitCode: exit.state === "finished" ? exit.exitCode : -1, endedAt: new Date(this.now()).toISOString(), error: CANCELLED });
+        case "cancel":
+          this.cancel(e.job, { error: CANCELLED });
           break;
-        }
         case "start-now":
           this.plan(e.request);
           break;
@@ -438,20 +437,35 @@ export class Orchestrator {
         if (status.state === "finished") {
           this.watchOffsets.delete(j.job);
           const fresh = this.load(id);
+          const cancelled = readCancel(this.config.stateDir, j.job);
           try {
-            finishJob(this.deps, fresh.s, fresh.view, rec, status satisfies ExitInfo);
+            finishJob(this.deps, fresh.s, fresh.view, rec, cancelled ? { exitCode: cancelled.exitCode ?? status.exitCode, endedAt: status.endedAt, error: cancelled.error } : (status satisfies ExitInfo));
           } catch (e) {
             // This job fails; the loop and the other jobs go on.
             appendEventSafe(this.config.stateDir, { type: "job-finished", request: id, job: j.job, exitCode: status.exitCode, durationMs: 0, error: `recording the job failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 1500) });
           }
         } else if (status.state === "lost") {
-          this.fail(id, j.job, "lost: no process and no exit.json");
+          this.fail(id, j.job, readCancel(this.config.stateDir, j.job)?.error ?? "lost: no process and no exit.json");
         } else if (status.state === "orphaned") {
-          await cancelJob(this.config.stateDir, j.job);
-          this.fail(id, j.job, "orphaned: cancelled, the step starts again");
+          this.cancel(j.job, readCancel(this.config.stateDir, j.job) ?? { error: "orphaned: cancelled, the step starts again", exitCode: -1 });
         }
       }
     }
+  }
+
+  // Stops a job without waiting for it (SIGTERM, SIGKILL 5 s later if it's still there): its end is recorded once its
+  // process is gone, by collect, with the error given (cancel.json, which a restart reads too).
+  private readonly cancelling = new Set<JobId>();
+  private cancel(job: JobId, how: Cancel): void {
+    writeFileAtomic(cancelPath(this.config.stateDir, job), JSON.stringify(how) + "\n");
+    if (this.cancelling.has(job)) return;
+    this.cancelling.add(job);
+    void cancelJob(this.config.stateDir, job)
+      .catch((e: unknown) => process.stderr.write(`cancelling ${job} failed: ${e instanceof Error ? e.stack : String(e)}\n`))
+      .finally(() => {
+        this.cancelling.delete(job);
+        void this.tick();
+      });
   }
 
   private undelivered(id: RequestId): RequestState["agentMessages"] {
@@ -702,6 +716,16 @@ if (import.meta.main) {
       process.exit(0);
     });
   }
+}
+
+// A job stopped on purpose: the error its end is recorded with, and its exit code when not its process's.
+interface Cancel {
+  error: string;
+  exitCode?: number;
+}
+const cancelPath = (stateDir: string, job: JobId) => join(jobDir(stateDir, job), "cancel.json");
+function readCancel(stateDir: string, job: JobId): Cancel | undefined {
+  return existsSync(cancelPath(stateDir, job)) ? (JSON.parse(readFileSync(cancelPath(stateDir, job), "utf8")) as Cancel) : undefined;
 }
 
 // What a job was started with, its input files included.
