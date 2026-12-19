@@ -60,6 +60,17 @@ interface Loaded {
   view: View;
 }
 
+// A request's fold, and what each tick asks of it, kept until its events change.
+interface Fold {
+  offset: number;
+  fold: ReturnType<typeof folder>;
+  views: ReturnType<typeof viewBuilder>;
+  loaded?: Loaded;
+  running: Set<JobId>; // its jobs started and not finished, as their events say
+  worktrees?: { offset: number; list: ReturnType<typeof itemWorktrees> };
+  undelivered?: { offset: number; list: RequestState["agentMessages"] };
+}
+
 export class Orchestrator {
   private readonly config: FactoryConfig;
   private readonly deps: RunnerDeps;
@@ -68,7 +79,7 @@ export class Orchestrator {
   private readonly dryRun: boolean;
   private readonly watchOffsets = new Map<JobId, number>();
   private presenceTimes: number[] = [];
-  private readonly folds = new Map<RequestId, { offset: number; fold: ReturnType<typeof folder>; views: ReturnType<typeof viewBuilder>; loaded?: Loaded }>();
+  private readonly folds = new Map<RequestId, Fold>();
   private readonly deferred: { request: RequestId; plan: JobPlan }[] = []; // commands' jobs waiting for their worktree
   private readonly planErrors = new Set<string>(); // failed:plan:<hash> keys raised by this process // visible=true presence commands, in order
   private ticking: Promise<void> | undefined;
@@ -108,19 +119,43 @@ export class Orchestrator {
   private load(id: RequestId): Loaded {
     let f = this.folds.get(id);
     // Shorter than what was read: rewritten (a test's lost event), read again from the start.
-    if (f && statSync(eventsPath(this.config.stateDir, id)).size < f.offset) f = undefined;
+    const size = statSync(eventsPath(this.config.stateDir, id)).size;
+    if (f && size < f.offset) f = undefined;
+    if (f?.loaded && size === f.offset) return f.loaded;
     const { events, offset } = readEventsFrom(this.config.stateDir, id, f?.offset ?? 0);
     if (f?.loaded && events.length === 0) return f.loaded;
     if (!f) {
       if (events.length === 0) throw new Error(`${id} has no events`);
-      f = { offset: 0, fold: folder(events[0]), views: viewBuilder() };
+      f = { offset: 0, fold: folder(events[0]), views: viewBuilder(), running: new Set() };
       this.folds.set(id, f);
     }
     f.fold.apply(events);
     f.views.apply(events);
+    for (const e of events) {
+      if (e.type === "job-started") f.running.add(e.job);
+      else if (e.type === "job-finished") f.running.delete(e.job);
+    }
     f.offset = offset;
     f.loaded = { s: f.fold.state(), view: f.views.view };
     return f.loaded;
+  }
+
+  // Its jobs still running: kept from its events, not found again among all its jobs (thousands) at each tick.
+  private running(id: RequestId): JobView[] {
+    const { s } = this.load(id);
+    return [...this.folds.get(id)!.running].map((job) => s.jobs[job]).filter((j) => j.endedAt === undefined);
+  }
+
+  private allRunning(): { request: RequestId; job: JobView }[] {
+    return this.requests().flatMap((request) => this.running(request).map((job) => ({ request, job })));
+  }
+
+  // Its items' worktrees, found again only once its events changed.
+  private worktreesOf(id: RequestId): ReturnType<typeof itemWorktrees> {
+    const { s, view } = this.load(id);
+    const f = this.folds.get(id)!;
+    if (f.worktrees?.offset !== f.offset) f.worktrees = { offset: f.offset, list: itemWorktrees(s, view, this.config.worktreesDir) };
+    return f.worktrees.list;
   }
 
   // The pool's room this pass: worktreePool minus the items' worktrees there or being made, within what the disk has
@@ -128,9 +163,9 @@ export class Orchestrator {
   private openPool(): Map<string, WorktreeBuild> {
     const size = this.config.worktreePool ?? 2 * this.config.maxAgents;
     const present = this.requests().flatMap((id) => {
-      const { s, view } = this.load(id);
+      const { s } = this.load(id);
       // One removed outside the factory (by hand) is no longer there; those you took over are yours, not the pool's.
-      return itemWorktrees(s, view, this.config.worktreesDir).filter((w) => (!w.made || existsSync(join(this.config.worktreesDir, w.name))) && s.items[w.item]?.state !== "taken over");
+      return this.worktreesOf(id).filter((w) => (!w.made || existsSync(join(this.config.worktreesDir, w.name))) && s.items[w.item]?.state !== "taken over");
     });
     for (const name of [...this.evicting]) if (!present.some((w) => w.name === name)) this.evicting.delete(name);
     const disk = Math.floor((freeDiskGB(this.config.worktreesDir) - MIN_FREE_GB) / WORKTREE_GB);
@@ -256,9 +291,7 @@ export class Orchestrator {
     for (const c of readCommands(this.config.stateDir, 0).commands) this.notePresence(c);
     const lost: [RequestId, JobId][] = [];
     for (const id of this.requests()) {
-      const { s } = this.load(id);
-      const running = Object.values(s.jobs).filter((j) => j.endedAt === undefined);
-      for (const { job, status } of reconcile(this.config.stateDir, running)) {
+      for (const { job, status } of reconcile(this.config.stateDir, this.running(id))) {
         if (status.state === "orphaned") {
           await cancelJob(this.config.stateDir, job);
           this.fail(id, job, "orphaned at restart: cancelled, the step starts again");
@@ -389,14 +422,14 @@ export class Orchestrator {
   private tryWatches = new Set<JobId>();
 
   private async collect(): Promise<void> {
-    this.tryWatches = new Set(this.requests().flatMap((id) => Object.values(this.load(id).s.jobs).filter((j) => j.kind === "try-watch" && j.endedAt === undefined).map((j) => j.job)));
+    this.tryWatches = new Set(this.allRunning().filter(({ job }) => job.kind === "try-watch").map(({ job }) => job.job));
     for (const id of this.requests()) {
       // Your messages its agents got since (inbox.ts): before their runs' ends, which resume them with the others.
-      for (const m of this.load(id).s.agentMessages.filter((x) => x.delivered === undefined)) {
+      for (const m of this.undelivered(id)) {
         const at = delivered(this.config.stateDir, m.session).get(m.msg);
         if (at) appendEventSafe(this.config.stateDir, { type: "agent-message-delivered", request: id, msg: m.msg, at });
       }
-      const running = Object.values(this.load(id).s.jobs).filter((j) => j.endedAt === undefined);
+      const running = this.running(id);
       for (const j of running) {
         const status = jobStatus(this.config.stateDir, j.job, j);
         const { s, view } = this.load(id);
@@ -419,6 +452,13 @@ export class Orchestrator {
         }
       }
     }
+  }
+
+  private undelivered(id: RequestId): RequestState["agentMessages"] {
+    const { s } = this.load(id);
+    const f = this.folds.get(id)!;
+    if (f.undelivered?.offset !== f.offset) f.undelivered = { offset: f.offset, list: s.agentMessages.filter((x) => x.delivered === undefined) };
+    return f.undelivered.list;
   }
 
   private readWatch(s: RequestState, view: View, rec: JobRecord): void {
@@ -516,10 +556,10 @@ export class Orchestrator {
     const retried = new Set(this.deferred.map((d) => `${d.request} ${d.plan.purpose.key}`));
     starts = starts.filter((st) => !retried.has(`${st.request} ${st.plan.purpose.key}`));
     const lock = this.startDeferred(only);
-    const running = this.requests().flatMap((id) => Object.values(this.load(id).s.jobs).filter((j) => j.endedAt === undefined));
-    let agents = running.filter((j) => j.kind === "agent").length;
-    let builds = running.filter((j) => j.kind === "build").length;
-    starts = fairOrder(starts, this.requests().flatMap((id) => Object.values(this.load(id).s.jobs).filter((j) => j.endedAt === undefined && j.kind === "agent").map(() => id)));
+    const running = this.allRunning();
+    let agents = running.filter(({ job }) => job.kind === "agent").length;
+    let builds = running.filter(({ job }) => job.kind === "build").length;
+    starts = fairOrder(starts, running.filter(({ job }) => job.kind === "agent").map(({ request }) => request));
     // The jobs planned but not started this pass, and why: the page tells those from an item nothing will start for.
     const held: PlanningPass["held"] = this.deferred.map((d) => ({ request: d.request, item: d.plan.item, key: d.plan.purpose.key, why: "worktree busy" }));
     const hold = (request: RequestId, plan: JobPlan, why: PlanningPass["held"][number]["why"]) => held.push({ request, item: plan.item, key: plan.purpose.key, why });
@@ -571,8 +611,7 @@ export class Orchestrator {
 
   // Commands' jobs whose worktree is free; the lock, with them in it, for the jobs started after them.
   private startDeferred(only?: RequestId): (plan: JobPlan) => boolean {
-    const running = this.requests().flatMap((id) => Object.values(this.load(id).s.jobs).filter((j) => j.endedAt === undefined));
-    const lock = worktreeLock(this.config, running);
+    const lock = worktreeLock(this.config, this.allRunning().map(({ job }) => job));
     for (const d of this.deferred.filter((d) => !only || d.request === only)) {
       if (d.plan.kind === "agent" && !this.agentMayStart()) continue;
       if (!lock(d.plan)) continue;
