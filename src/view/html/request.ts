@@ -43,10 +43,14 @@ export function requestBox(s: RequestSummary, body: Html | undefined, env: ViewE
   </details>`;
 }
 
-// Its ⋯ menu: its own page in a new tab; with one stack, when Phabricator was last read.
+// Its ⋯ menu: its own page in a new tab, its id to copy (what src/cli/ui.ts takes); with one stack, when Phabricator was
+// last read.
 function requestMenu(s: RequestSummary, env: ViewEnv): Html {
   const phab = s.oneStack && s.menu ? s.menu : undefined;
-  return moreMenu(html`<a class="btn small" href="${requestUrl(s.id)}" target="_blank" rel="noopener" title="This request alone, on its own page">Open in a new tab</a>${phab ? phabMenuItems(s.id, phab, env) : null}`, phab?.checking);
+  return moreMenu(
+    html`<a class="btn small" href="${requestUrl(s.id)}" target="_blank" rel="noopener" title="This request alone, on its own page">Open in a new tab</a><button type="button" class="btn small" data-copy-text="${s.id}" title="${s.id}: to ask Claude about it, or for node src/cli/ui.ts">Copy id</button>${phab ? phabMenuItems(s.id, phab, env) : null}`,
+    phab?.checking,
+  );
 }
 
 export function requestBody(m: RequestModel, env: RequestEnv): Html {

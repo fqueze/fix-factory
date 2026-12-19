@@ -1237,18 +1237,18 @@ describe("one fixture per step of docs/MVP.md", () => {
     const r = structuredClone(get("r-20261007-focus"));
     const button = cmd({ cmd: "poll-phab", request: "r-20261007-focus" });
     assert.ok(!renderRequest(r, ctx, true).value.includes(button), "not before it's submitted");
-    // Every request's line has its ⋯ menu, with its own page in a new tab.
-    assert.match(renderRequest(r, ctx, true).value, /<span class="rmenu"><details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><a class="btn small" href="\/requests\/r-20261007-focus" target="_blank" rel="noopener" title="This request alone, on its own page">Open in a new tab<\/a><\/div><\/details><\/span>/);
+    // Every request's line has its ⋯ menu, with its own page in a new tab and its id to copy.
+    assert.match(renderRequest(r, ctx, true).value, /<span class="rmenu"><details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><a class="btn small" href="\/requests\/r-20261007-focus" target="_blank" rel="noopener" title="This request alone, on its own page">Open in a new tab<\/a><button type="button" class="btn small" data-copy-text="r-20261007-focus" [^>]*>Copy id<\/button><\/div><\/details><\/span>/);
     r.patches["p-focus"].revision = 5;
     assert.ok(renderRequest(r, ctx, true).value.includes(button), "whatever the step, once a patch is on Phabricator");
     r.step = "review comments";
-    assert.match(renderRequest(r, ctx, true).value, /<span class="rright"[^>]*>[^]*?<details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><a class="btn small" href="\/requests\/r-20261007-focus" target="_blank" rel="noopener" [^>]*>Open in a new tab<\/a><form[^]*?Check Phabricator now<\/button><\/form>[^]*?<\/details><\/span>/, "one stack: on the request's line");
+    assert.match(renderRequest(r, ctx, true).value, /<span class="rright"[^>]*>[^]*?<details class="menu"><summary class="btn small" title="More">⋯<\/summary><div class="menu-items"><a class="btn small" href="\/requests\/r-20261007-focus" target="_blank" rel="noopener" [^>]*>Open in a new tab<\/a><button [^>]*>Copy id<\/button><form[^]*?Check Phabricator now<\/button><\/form>[^]*?<\/details><\/span>/, "one stack: on the request's line");
     r.jobs["j-poll"] = { job: "j-poll", kind: "script", name: "phab.ts poll", cmd: [], cwd: "", pid: 1, pidStartTime: 1, startedAt: "2026-10-16T07:00:00.000Z", endedAt: "2026-10-16T07:30:00.000Z", exitCode: 0 };
     assert.match(renderRequest(r, ctx, true).value, /last checked <span data-since="2026-10-16T07:30:00.000Z">/);
     delete r.jobs["j-poll"].endedAt;
     // Said once, in its menu, which stays in place; not also on the request's line.
     const checking = renderRequest(r, ctx, true).value;
-    assert.match(checking, /<details class="menu"><summary class="btn small" title="Checking Phabricator…">⋯<\/summary><div class="menu-items"><a [^>]*>Open in a new tab<\/a><span class="sub working">checking Phabricator…<\/span>/);
+    assert.match(checking, /<details class="menu"><summary class="btn small" title="Checking Phabricator…">⋯<\/summary><div class="menu-items"><a [^>]*>Open in a new tab<\/a><button [^>]*>Copy id<\/button><span class="sub working">checking Phabricator…<\/span>/);
     assert.doesNotMatch(checking.slice(0, checking.indexOf('<span class="rright"')), /Phabricator/);
     r.jobs["j-poll"].endedAt = "2026-10-16T07:31:00.000Z";
     r.jobs["j-poll"].exitCode = 1;

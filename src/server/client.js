@@ -227,6 +227,14 @@
     },
     true
   );
+  // A request's line can be selected, its name to copy: a drag over it or a triple-click doesn't fold or unfold it (a
+  // double-click's second click undoes its first).
+  document.addEventListener("click", function (event) {
+    var t = event.target;
+    var summary = t.closest && t.closest("summary");
+    if (!summary || !summary.matches("details.req > summary") || t.closest("a, button, input, textarea, select, label")) return;
+    if (event.detail > 2 || (event.detail === 1 && !window.getSelection().isCollapsed)) event.preventDefault();
+  });
   // Clicks in a ⚑ area that aren't on a control mustn't fold the request.
   document.addEventListener("click", function (event) {
     var t = event.target;
@@ -437,8 +445,9 @@
     var copier = event.target.closest && event.target.closest("[data-copy-text]");
     if (copier) {
       event.preventDefault();
-      // Marked, not relabelled: its box doesn't shift.
+      // An icon is marked, not relabelled: its box doesn't shift.
       copyText(copier.dataset.copyText).then(function () {
+        if (!copier.classList.contains("icon")) return say(copier, "Copied", 1500);
         copier.classList.add("copied");
         setTimeout(function () {
           copier.classList.remove("copied");
