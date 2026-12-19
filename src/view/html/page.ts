@@ -4,12 +4,13 @@
 import type { Html } from "./html.ts";
 import { morph, morphChildren } from "./morph.ts";
 import { summaryParts } from "./summary.ts";
+import { testPlansPanel } from "./test-plans.ts";
 import type { ViewEnv } from "./env.ts";
 import type { RequestModel } from "../model/request.ts";
 
 // A request's parts, by key (their data-view attribute).
 export function requestParts(model: RequestModel, env: ViewEnv): Record<string, Html> {
-  return { ...summaryParts(model.summary, env) };
+  return { ...summaryParts(model.summary, env), ...Object.fromEntries(model.testPlans.map((m) => [`tp:${m.request}:${m.stack}`, testPlansPanel(m)])) };
 }
 
 const versions = new Map<string, string>(); // per request, the version of the model its parts show
@@ -28,7 +29,7 @@ async function update(id: string, version?: string): Promise<void> {
     if (r.ok) {
       const body = (await r.json()) as { version: string; profilerOrigin: string; model: RequestModel };
       versions.set(id, body.version);
-      show(requestParts(body.model, { now: Date.now(), profilerOrigin: body.profilerOrigin, baseUrl: location.origin }));
+      show(id, requestParts(body.model, { now: Date.now(), profilerOrigin: body.profilerOrigin, baseUrl: location.origin }));
     }
   } finally {
     const again = fetching.get(id);
@@ -37,16 +38,21 @@ async function update(id: string, version?: string): Promise<void> {
   }
 }
 
-function show(parts: Record<string, Html>): void {
+function show(id: string, parts: Record<string, Html>): void {
+  let holes = false;
   for (const [key, h] of Object.entries(parts)) {
     const live = document.querySelector(`[data-view="${CSS.escape(key)}"]`);
     // Not on the page (a request's body not loaded), or as it was.
     if (!live || shown.get(live) === h.value) continue;
     const t = document.createElement("template");
     t.innerHTML = h.value;
-    morph(live, t.content.firstElementChild!);
+    morph(live, t.content.firstElementChild!, (el) => el.hasAttribute("data-legacy"));
     shown.set(live, h.value);
+    holes ||= live.querySelector("[data-legacy]:empty") !== null;
+    live.dispatchEvent(new CustomEvent("factory:morphed", { bubbles: true }));
   }
+  // Parts the server renders still, new in a part: they come with its fragment.
+  if (holes) (window as unknown as { factoryRefresh?: (id: string) => void }).factoryRefresh?.(id);
 }
 
 document.addEventListener("factory:model", (e) => {
@@ -59,9 +65,17 @@ document.addEventListener("factory:resync", () => {
   document.querySelectorAll<HTMLElement>("details.req[data-request]").forEach((d) => void update(d.dataset.request!));
 });
 
-// For client.js: its fragments morph in, around the parts models render.
-const keep = (el: Element) => el.hasAttribute("data-view");
+// For client.js: its fragments morph in around the parts models render, but for the parts of these the server still
+// renders (data-legacy).
+const legacy = (live: Element, fresh: Element): boolean => {
+  if (!live.hasAttribute("data-view")) return false;
+  for (const hole of Array.from(fresh.querySelectorAll("[data-legacy]"))) {
+    const there = live.querySelector(`[data-legacy="${CSS.escape(hole.getAttribute("data-legacy")!)}"]`);
+    if (there) morphChildren(there, hole, legacy);
+  }
+  return true;
+};
 (window as unknown as { factoryView: object }).factoryView = {
-  morph: (live: Element, fresh: Element) => morph(live, fresh, keep),
-  morphChildren: (live: ParentNode & Node, fresh: ParentNode & Node) => morphChildren(live, fresh, keep),
+  morph: (live: Element, fresh: Element) => morph(live, fresh, legacy),
+  morphChildren: (live: ParentNode & Node, fresh: ParentNode & Node) => morphChildren(live, fresh, legacy),
 };

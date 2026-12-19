@@ -34,6 +34,7 @@ function loadPage(visibilityState: "visible" | "hidden", fields: Field[] = []) {
     },
   };
   const page = {
+    window: {},
     document,
     EventSource: class {
       constructor() {

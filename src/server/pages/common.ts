@@ -5,6 +5,8 @@ import { REQUEST_STEPS } from "../commands.ts";
 import { html, join, type Html } from "../html.ts";
 import { AGENT_PATH, BUGZILLA, PHABRICATOR, TREEHERDER, bugUrl, itemFileLink, linkify, linkRequestText, phabUrl, profileUrl, requestUrl, type FileLink } from "../../view/html/links.ts";
 import { formatCost, formatDate, formatDuration, shownCost } from "../../view/html/format.ts";
+import { commandFields, PHAB_ICON } from "../../view/html/forms.ts";
+export { commandFields, PHAB_ICON };
 export { AGENT_PATH, BUGZILLA, PHABRICATOR, TREEHERDER, bugUrl, itemFileLink, linkify, linkRequestText, phabUrl, profileUrl, requestUrl, type FileLink, formatCost, formatDate, formatDuration, shownCost };
 import { needsMetaBug as stackNeedsMetaBug } from "../../state/meta-bug.ts";
 import { landingState } from "../../state/landing.ts";
@@ -666,11 +668,7 @@ export function foldContent(r: RequestState, ctx: RenderContext, fold: string, c
   return html`<div class="lazy" data-src="/fragments/requests/${encodeURIComponent(r.id)}/folds/${encodeURIComponent(fold)}"></div>`;
 }
 
-export function commandFields(commands: object[], back: string): Html {
-  return html`${commands.map((c) => html`<input type="hidden" name="command" value="${JSON.stringify(c)}">`)}<input type="hidden" name="back" value="${back}">`;
-}
 
-export const PHAB_ICON = html`<svg><use href="#phab"/></svg>`;
 
 // A regression's status; plans from before it was reported: fixed when a patch claims it, gone when the patch that
 // caused it left the stack.

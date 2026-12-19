@@ -4,14 +4,20 @@ import { renderScope } from "../../server/pages/common.ts";
 import type { RequestState } from "../../types.ts";
 import type { ModelEnv } from "./env.ts";
 import { buildSummary, type RequestSummary } from "./summary.ts";
+import { buildTestPlans, liveStacks, type TestPlans } from "./test-plans.ts";
 
 export interface RequestModel {
   id: string;
   summary: RequestSummary;
+  testPlans: TestPlans[]; // of its stacks with some
 }
 
 export function buildRequestModel(r: RequestState, env: ModelEnv): RequestModel {
-  return renderScope(() => ({ id: r.id, summary: buildSummary(r, env) }));
+  return renderScope(() => ({
+    id: r.id,
+    summary: buildSummary(r, env),
+    testPlans: liveStacks(r).flatMap((s) => buildTestPlans(r, s) ?? []),
+  }));
 }
 
 export function modelVersion(model: unknown): string {

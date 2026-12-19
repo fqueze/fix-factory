@@ -8,6 +8,9 @@ import { configEntries, inWords, requestSummary } from "../../view/model/summary
 export { requestSummary };
 import { buildSummary } from "../../view/model/summary.ts";
 import { summaryParts } from "../../view/html/summary.ts";
+import { buildTestPlans, livePatches, liveStacks, settingTestPlan } from "../../view/model/test-plans.ts";
+import { lineDiff, reviseTestPlanBox, testPlanBody, testPlansPanel as testPlansPanelHtml } from "../../view/html/test-plans.ts";
+export { lineDiff };
 import type { BugDraft, InlineComment, ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, Regression, RequestState, ReviewPatchReport, ReviewerStatus, StackView } from "../../types.ts";
 import { reviewStatus, unapproved } from "../../state/approval.ts";
 import { isAnswered } from "../../state/landing.ts";
@@ -178,10 +181,6 @@ function sectionHead(name: string, n: number, cost?: { usd: number; running: boo
 }
 const LANDED_SHOWN = 5;
 
-// A landed patch leaves its stack, for the Landed section; a stack with nothing left isn't shown.
-function liveStacks(r: RequestState): StackView[] {
-  return Object.values(r.stacks).filter((s) => livePatches(r, s).length > 0);
-}
 
 // The folds you had open come open, as client.js would reopen them: a reload doesn't flash them collapsed.
 function reopen(body: Html, folds: Set<string> | undefined): Html {
@@ -379,11 +378,6 @@ function metaBugLine(r: RequestState, back: string, ctx: RenderContext): Html {
 }
 
 
-// The stack's title and stack-viewer link, the meta bug, its patches in review order (easy and valuable first, each
-// after its hard deps), then the command to submit them.
-function livePatches(r: RequestState, s: StackView): PatchView[] {
-  return stackPatches(r, s).filter((p) => !isLanded(r, p));
-}
 
 // Its header only when the request has several: one stack's title and buttons are the request's.
 function stackSection(r: RequestState, s: StackView, ctx: RenderContext, header: boolean): Html {
@@ -1006,6 +1000,15 @@ function yourComments(r: RequestState, p: PatchView): Html | null {
   return html`<h4 class="part">Your comments</h4>${p.yourComments.map((c) => html`<div class="yourcomment"><div class="comment-text">${md(c.text)}</div><div class="answer"><b>Its answer</b>${answer(c.key)}</div></div>`)}`;
 }
 
+// The test plans of a stack's patches, in a panel its button opens (src/view/html/test-plans.ts), its agents' lines the
+// server's still.
+function testPlansPanel(r: RequestState, s: StackView, ctx: RenderContext): Html | null {
+  const m = buildTestPlans(r, s);
+  if (!m) return null;
+  const legacy = Object.fromEntries(m.entries.filter((e) => e.writing).map((e) => [`tp-job:${e.patch}`, jobLine(r, r.jobs[e.writing!], ctx)]));
+  return testPlansPanelHtml(m, legacy);
+}
+
 // Its test plan for reviewers, as Phabricator will show it: copied, set on its revision with a click (the factory's
 // one write to Phabricator), or revised by the agent that wrote it.
 function testPlanSection(r: RequestState, p: PatchView, back: string): Html | null {
@@ -1024,78 +1027,15 @@ function testPlanSection(r: RequestState, p: PatchView, back: string): Html | nu
       : setting
         ? html`<span class="sub working">setting it on D${p.revision}</span>`
         : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-test-plan", request: r.id, patch: p.id, text }], back)}<button class="btn small primary">${sent ? `Update D${p.revision}'s test plan` : `Set as D${p.revision}'s test plan`}</button></form>`;
-  const revise = p.testPlan === undefined ? null : reviseTestPlanBox(r, p, back, id);
-  return html`<div class="parthead"><h4 class="part">Test plan</h4>${status}<textarea hidden id="${id}">${text}</textarea>${revise ? null : html`<button type="button" class="btn small" data-copy="${id}">Copy</button>`}${set}</div><div class="testplan">${testPlanBody(r, p, text)}${revise}</div>`;
+  const revise = p.testPlan === undefined ? null : reviseTestPlanBox(r.id, p.id, back, id);
+  return html`<div class="parthead"><h4 class="part">Test plan</h4>${status}<textarea hidden id="${id}">${text}</textarea>${revise ? null : html`<button type="button" class="btn small" data-copy="${id}">Copy</button>`}${set}</div><div class="testplan">${testPlanBody(text, p.testPlanSent, itemOf(r, p)?.group.tests)}${revise}</div>`;
 }
 
-function settingTestPlan(r: RequestState, p: PatchView): boolean {
-  return jobsOf(r).patch(p.id).some((j) => j.purpose?.key.startsWith(`set-test-plan:${p.id}:`) && j.endedAt === undefined);
-}
 
-// A version other than the revision's: what changed from that one, its lines struck out or added.
-function testPlanBody(r: RequestState, p: PatchView, text: string): Html {
-  const sent = p.testPlanSent;
-  const tests = itemOf(r, p)?.group.tests;
-  return sent && sent.text !== text ? join(lineDiff(sent.text, text).map(({ op, lines }) => (op === "=" ? md(lines.join("\n"), tests) : html`<div class="${op === "-" ? "tp-del" : "tp-add"}" title="${op === "-" ? `On D${sent.revision}, not in this version` : `New in this version`}">${md(lines.join("\n"), tests)}</div>`)), "") : md(text, tests);
-}
 
-// copy: the id of the hidden textarea with its text, for its Copy button. oneline: a box of one line, growing as you type.
-function reviseTestPlanBox(r: RequestState, p: PatchView, back: string, copy?: string, oneline = false): Html {
-  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-test-plan", request: r.id, patch: p.id }], back)}${copy ? html`<button type="button" class="btn small" data-copy="${copy}">Copy</button>` : null}<textarea${oneline ? html` class="oneline"` : null} name="text" required rows="${oneline ? 1 : 2}" placeholder="What should change? The agent that wrote it gets this"></textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
-}
 
-// The test plans of a stack's patches, in a panel its button opens, to review and send them together once the stack is
-// on Phabricator: each a line saying whether its revision needs it, opening on the plan as the pointer comes over it,
-// with its box to have it revised, and while its agent writes it, that agent's line. Clicking the plan checks it: you
-// accepted it (a new version of it comes unchecked). Its Send button sets the checked ones on their revisions.
-function testPlansPanel(r: RequestState, s: StackView, ctx: RenderContext): Html | null {
-  const writing = (p: PatchView) => jobsOf(r).patch(p.id).findLast((j) => j.purpose?.what === "test-plan" && j.endedAt === undefined);
-  const patches = livePatches(r, s)
-    .filter((p) => !isDropped(r, p) && (p.testPlan ?? p.testPlanSent?.text ?? writing(p)) !== undefined)
-    .reverse();
-  if (!patches.length) return null;
-  const back = requestUrl(r.id);
-  const fold = `test-plans-${s.id}`;
-  const form = `tp-send-${r.id}-${s.id}`;
-  const content = () => {
-    const entries = patches.map((p) => {
-      const text = p.testPlan ?? p.testPlanSent?.text;
-      const sent = p.testPlanSent;
-      const job = writing(p);
-      const why =
-        text === undefined ? "Being written" : p.revision === undefined ? "Not on Phabricator yet" : settingTestPlan(r, p) ? `Being set on D${p.revision}` : sent?.text === text ? `D${p.revision} has it` : job ? "Being revised" : undefined;
-      const box = html`<input type="checkbox" name="command" form="${form}" value="${JSON.stringify({ cmd: "set-test-plan", request: r.id, patch: p.id, text })}"${why ? html` disabled title="${why}"` : html` title="Accepted: Send sets it on D${p.revision}"`}>`;
-      const status = why ? html`<span class="sub">${why}</span>` : html`<span class="tp-todo">${sent ? `To update on D${p.revision}, set ${formatDate(sent.t)}` : `To set on D${p.revision}`}</span>`;
-      const link = p.revision ? html`<a class="phab" href="${phabUrl(p.revision)}" title="D${p.revision}" target="_blank" rel="noopener">${PHAB_ICON}</a>` : null;
-      return html`<div class="tp-entry${why ? " tp-done" : null}${settingTestPlan(r, p) ? " tp-setting" : null}"><label class="tp-check">${box}</label><div class="tp-main"><div class="tp-title">${link}<b>${p.title}</b> ${status}</div>${
-        text === undefined ? null : html`<div class="testplan">${testPlanBody(r, p, text)}</div>`
-      }${job ? html`<div class="jobs">${jobLine(r, job, ctx)}</div>` : p.testPlan !== undefined ? reviseTestPlanBox(r, p, back, undefined, true) : null}</div></div>`;
-    });
-    return html`<div class="tp-list">${entries}</div><form class="cmd tp-foot" id="${form}" method="post" action="/api/commands"><input type="hidden" name="back" value="${back}"><button class="btn primary" data-tp-send disabled>${sendTestPlansLabel(0)}</button></form>`;
-  };
-  return html`<details class="tp-panel" data-fold="${fold}"><summary class="btn small" title="Review the stack's test plans, and set them on their revisions together">Test plans</summary><div class="tp-backdrop"><div class="tp-box" role="dialog" aria-label="Test plans"><div class="tp-headline"><b>Test plans</b><button type="button" class="btn small tp-close" title="Escape">Close</button></div>${foldContent(r, ctx, fold, content)}</div></div></details>`;
-}
 
-// Same text as client.js's.
-function sendTestPlansLabel(n: number): string {
-  return `Send ${n} test plan${n === 1 ? "" : "s"}`;
-}
 
-// The lines of b against a's, by their longest common subsequence: runs of kept (=), removed (-) and added (+) lines.
-export function lineDiff(a: string, b: string): { op: "=" | "-" | "+"; lines: string[] }[] {
-  const x = a.split("\n"), y = b.split("\n");
-  const lcs = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
-  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-  const out: { op: "=" | "-" | "+"; lines: string[] }[] = [];
-  const add = (op: "=" | "-" | "+", line: string) => (out.at(-1)?.op === op ? out.at(-1)!.lines.push(line) : out.push({ op, lines: [line] }));
-  let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) (add("=", x[i]), i++, j++);
-    else if (i < x.length && (j === y.length || lcs[i + 1][j] >= lcs[i][j + 1])) add("-", x[i++]);
-    else add("+", y[j++]);
-  }
-  return out;
-}
 
 // The bug its commit message starts with; the link of one to file opens Bugzilla's form prefilled with its draft.
 function bugLabel(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {

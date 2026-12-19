@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { FixtureStateSource } from "../server/state-source.ts";
 import { summaryParts } from "./html/summary.ts";
+import { testPlansPanel } from "./html/test-plans.ts";
 import { buildRequestModel, modelVersion } from "./model/request.ts";
 import { overviewOrder } from "./model/summary.ts";
 import type { ModelEnv } from "./model/env.ts";
@@ -42,5 +43,19 @@ describe("a request's summary", () => {
     const order = overviewOrder(source.listRequests());
     assert.ok(order.active.includes("r-20261010-xpcshell-cwd"));
     assert.ok(order.finished.includes("r-20260930-errorsummary"));
+  });
+});
+
+describe("a stack's test plans", () => {
+  it("are each patch's plan, what its revision has, and why it can't be sent now", () => {
+    const r = structuredClone(source.getRequest("r-20261005-newtab")!);
+    assert.deepEqual(buildRequestModel(r, env).testPlans, [], "no plan, no panel");
+    r.patches["p-panel"].testPlan = "- Widened the race.";
+    const [m] = buildRequestModel(r, env).testPlans;
+    assert.deepEqual(m.entries.map((e) => [e.patch, e.text, e.waits]), [["p-panel", "- Widened the race.", undefined]]);
+    r.patches["p-panel"].testPlanSent = { revision: 327083, text: "- Widened the race.", t: "2026-10-16T08:00:00.000Z" };
+    const html = testPlansPanel(buildRequestModel(r, env).testPlans[0]).value;
+    assert.match(html, /^<details class="tp-panel" data-fold="test-plans-[^"]+" data-view="tp:r-20261005-newtab:[^"]+">/);
+    assert.match(html, /disabled title="D327083 has it">/);
   });
 });

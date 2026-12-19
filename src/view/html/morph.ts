@@ -3,12 +3,15 @@
 // (morphing never sets `open`, never replaces an element it can keep, never touches a field you changed or are in).
 //
 // Children are matched by key (data-view, id, data-key, data-fold, data-patch), the others by position and tag.
-// keep: a live element left as it is, with its contents (a part the model updates, morphing the server's fragment).
+// keep: a live element left as it is, with its contents (a part the model updates, morphing the server's fragment);
+// it may morph some of it itself.
 
-export type Keep = (live: Element) => boolean;
+export type Keep = (live: Element, fresh: Element) => boolean;
 
 export function morph(live: Element, fresh: Element, keep?: Keep): void {
-  if (keep?.(live)) return;
+  if (keep?.(live, fresh)) return;
+  // A checkbox for another command (a new version of a test plan) comes as rendered: unchecked.
+  if (live instanceof HTMLInputElement && live.type === "checkbox" && live.value !== (fresh as HTMLInputElement).value) live.checked = (fresh as HTMLInputElement).defaultChecked;
   syncAttributes(live, fresh);
   if (live instanceof HTMLTextAreaElement) {
     // Its text is its value until you change it: yours then.
@@ -36,7 +39,8 @@ function syncAttributes(live: Element, fresh: Element): void {
 // page marked sent (client.js).
 function ownAttribute(el: Element, name: string): boolean {
   if (name === "open") return el.tagName === "DETAILS";
-  if (name === "value" || name === "checked") return el.tagName === "INPUT" && (el as HTMLInputElement).type !== "hidden";
+  if (name === "value") return el.tagName === "INPUT" && (el as HTMLInputElement).type === "text";
+  if (name === "checked") return el.tagName === "INPUT";
   if (name === "disabled" || name === "style" || name === "data-sent") return el.tagName === "BUTTON" && (el as HTMLElement).dataset.sent !== undefined;
   return false;
 }

@@ -160,22 +160,12 @@
     box.checked = !box.checked;
     countTestPlans(document);
   });
-  // The test plans' list stays where you scrolled it, through the request's refreshes and the page's reloads.
-  document.addEventListener(
-    "scroll",
-    function (event) {
-      var list = event.target;
-      var panel = list.matches && list.matches(".tp-list") && list.closest("details.tp-panel");
-      if (panel) sessionStorage.setItem("tp-scroll " + keyOf(panel), String(list.scrollTop));
-    },
-    true
-  );
-  function restoreScroll(root) {
-    root.querySelectorAll("details.tp-panel[open] .tp-list").forEach(function (list) {
-      var top = sessionStorage.getItem("tp-scroll " + keyOf(list.closest("details.tp-panel")));
-      if (top !== null) list.scrollTop = Number(top);
-    });
-  }
+  // A part the page rendered from its model (src/view/html/page.ts): what this script sets on it again.
+  document.addEventListener("factory:morphed", function (event) {
+    countTestPlans(event.target);
+    markSent();
+    closeSentTestPlans(event.target);
+  });
   // The test plans' panel closes with its Close button, a click beside it, or Escape (not while a moz-phab run's
   // panel is over it).
   document.addEventListener("click", function (event) {
@@ -392,6 +382,10 @@
       refreshRequest(id);
     }, 1000);
   }
+  // For src/view/html/page.ts: a part it rendered has new parts the server renders still.
+  window.factoryRefresh = function (id) {
+    refreshRequest(id);
+  };
   function refreshRequest(id) {
     return oneAtATime("r " + id, function () {
       return refreshRequestNow(id);
@@ -442,7 +436,6 @@
           typing();
         }
         reopenFolds(fresh);
-        restoreScroll(fresh);
         closeSentTestPlans(fresh);
         // One that came open without its conversation on the page yet.
         fresh.querySelectorAll("details[data-watch][open]").forEach(function (d) {
@@ -544,7 +537,6 @@
             var parent = box.parentNode;
             box.replaceWith(fresh);
             reopenFolds(parent);
-            restoreScroll(parent);
             // Those it came with open fire no toggle event.
             parent.querySelectorAll("details[open]").forEach(foldOpened);
             if (d.matches("details[data-tasks]") && d.open) loadTasks(d);
@@ -556,7 +548,6 @@
       });
     }
     if (d.matches && d.matches("details[data-watch]") && d.open) loadActivity(d);
-    if (d.matches && d.matches("details.tp-panel") && d.open) restoreScroll(d);
     // A try push's jobs, once: its dry run doesn't change.
     if (d.matches && d.matches("details[data-tasks]") && d.open) loadTasks(d);
   }
