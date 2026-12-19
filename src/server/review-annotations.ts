@@ -9,7 +9,7 @@ import { patchFindings } from "../state/findings.ts";
 import { isAnswered } from "../state/landing.ts";
 import { sameBugDraft } from "../state/meta-bug.ts";
 import type { BugDraft, JobId, PatchId, PatchView, RequestState, ReviewAnchor, ReviewResponse } from "../types.ts";
-import { descriptionLeftOut, hasBug, scoped } from "../view/model/common.ts";
+import { descriptionLeftOut, hasBug, jobsOf, renderScope, scoped } from "../view/model/common.ts";
 import { bugUrl, phabUrl } from "../view/html/links.ts";
 import { SEND_LABEL } from "../view/html/review.ts";
 import { CATEGORY_EMOJI, capitalized, frontmatter, remarkupToMarkdown } from "../view/html/remarkup.ts";
@@ -61,7 +61,10 @@ export interface AnnotationIo {
 export function buildAnnotations(r: RequestState, commits: Record<string, PatchId>, io: AnnotationIo, title?: string): Annotations {
   const lines = lineMapper(io.git);
   const out: Annotations = { ...(title ? { title } : {}), commits: {} };
-  for (const [sha, id] of Object.entries(commits)) out.commits[sha] = commitAnnotation(r, r.patches[id], sha, io, lines);
+  // What the commits ask of the request's jobs is worked out once for all of them.
+  renderScope(() => {
+    for (const [sha, id] of Object.entries(commits)) out.commits[sha] = commitAnnotation(r, r.patches[id], sha, io, lines);
+  });
   return out;
 }
 
@@ -125,8 +128,9 @@ export function answerTo(r: RequestState, key: string): { state: "none" | "runni
 function bugPanel(r: RequestState, p: PatchView, io: AnnotationIo): CommitAnnotation["panels"][number] {
   const d = p.bugDraft!;
   const url = io.bugUrl(d);
-  const revisions = Object.values(r.jobs)
-    .filter((j) => j.purpose?.what === "revise-draft" && j.purpose.patch === p.id)
+  const revisions = jobsOf(r)
+    .patch(p.id)
+    .filter((j) => j.purpose?.what === "revise-draft")
     .map((j) => {
       const done = j.endedAt === undefined ? "Revising it after" : j.exitCode === 0 ? "Revised after" : "Couldn't revise it after";
       const said = j.said ?? j.outcome;

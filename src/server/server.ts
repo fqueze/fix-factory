@@ -367,14 +367,22 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     };
   }
 
+  // Jobs' reports, read once each: a job writes its report as it ends. By request and job.
+  const reports = new Map<string, unknown>();
   // What a review page's annotations are made from.
   function annotationIo(r: RequestState): AnnotationIo {
     return {
       git,
       fingerprint,
       report: (job) => {
-        const text = readData(`requests/${r.id}/reports/${job}.json`);
-        return text === undefined ? undefined : JSON.parse(text);
+        const k = `${r.id}/${job}`;
+        if (!reports.has(k)) {
+          const text = readData(`requests/${r.id}/reports/${job}.json`);
+          if (text === undefined) return undefined;
+          reports.set(k, JSON.parse(text));
+          if (reports.size > 5000) reports.delete(reports.keys().next().value!);
+        }
+        return reports.get(k);
       },
       bugUrl: (d) => enterBugUrl(d, opts.config),
     };

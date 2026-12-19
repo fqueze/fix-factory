@@ -15,12 +15,35 @@ export interface Finding {
   addressed: boolean; // an author run took it up since
 }
 
+// The jobs a patch's findings are read from, found in one pass over a request's jobs (thousands) for all its patches.
+interface ReviewJobs {
+  authorRuns: Map<string, JobView[]>; // by item
+  patchReviews: Map<string, JobView>; // the latest that ended well, by patch
+  stackReviews: Map<string, JobView>; // the same, by stack
+  newReviews: JobView[]; // reviews of new patches that ended well
+}
+const indexes = new WeakMap<RequestState["jobs"], ReviewJobs>();
+function reviewJobs(r: RequestState): ReviewJobs {
+  let x = indexes.get(r.jobs);
+  if (!x) {
+    x = { authorRuns: new Map(), patchReviews: new Map(), stackReviews: new Map(), newReviews: [] };
+    for (const j of Object.values(r.jobs)) {
+      if (j.item !== undefined && j.purpose?.key.startsWith("author:")) x.authorRuns.set(j.item, [...(x.authorRuns.get(j.item) ?? []), j]);
+      if (j.exitCode !== 0 || j.endedAt === undefined) continue;
+      if (j.name === "review-patch" && j.purpose?.patch !== undefined) x.patchReviews.set(j.purpose.patch, j);
+      else if (j.name === "review-stack" && j.purpose?.stack !== undefined) x.stackReviews.set(j.purpose.stack, j);
+      else if (j.name === "review-new-patches") x.newReviews.push(j);
+    }
+    indexes.set(r.jobs, x);
+  }
+  return x;
+}
+
 export function patchFindings(r: RequestState, p: PatchView, report: (job: JobId) => unknown): Finding[] {
-  const jobs = Object.values(r.jobs);
-  const ok = (j: JobView) => j.exitCode === 0 && j.endedAt !== undefined;
-  const authorRuns = jobs.filter((j) => p.item !== undefined && j.item === p.item && j.purpose?.key.startsWith("author:"));
+  const jobs = reviewJobs(r);
+  const authorRuns = p.item === undefined ? [] : (jobs.authorRuns.get(p.item) ?? []);
   const out: Finding[] = [];
-  const review = jobs.findLast((j) => j.name === "review-patch" && j.purpose?.patch === p.id && ok(j));
+  const review = jobs.patchReviews.get(p.id);
   const patchReport = review && (report(review.job) as ReviewPatchReport | undefined);
   if (review && patchReport) {
     // As the request page's: any author run after the review took its findings up (the planner sends them).
@@ -33,8 +56,8 @@ export function patchFindings(r: RequestState, p: PatchView, report: (job: JobId
   const shas = r.patchShas[p.id] ?? [p.sha];
   const names = (f: { patch: string }) => shas.some((x) => x.startsWith(f.patch.slice(0, 12)));
   // The stack's latest review, and the latest review of new patches, before they went on it, that names this one.
-  const stackReview = stack && jobs.findLast((j) => j.name === "review-stack" && j.purpose?.stack === stack.id && ok(j));
-  const newReview = jobs.findLast((j) => j.name === "review-new-patches" && ok(j) && ((report(j.job) as ReviewStackReport | undefined)?.findings ?? []).some(names));
+  const stackReview = stack && jobs.stackReviews.get(stack.id);
+  const newReview = jobs.newReviews.findLast((j) => ((report(j.job) as ReviewStackReport | undefined)?.findings ?? []).some(names));
   for (const rv of [newReview, stackReview]) {
     const rep = rv && (report(rv.job) as ReviewStackReport | undefined);
     if (!rv || !rep) continue;
