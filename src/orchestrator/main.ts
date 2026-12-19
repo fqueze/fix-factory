@@ -462,10 +462,11 @@ export class Orchestrator {
       this.load(id);
       return this.folds.get(id)?.offset !== this.planOffsets.get(id);
     };
-    let todo = only ? [only] : this.requests().filter((id) => full || this.heldRequests.has(id) || changed(id));
+    const known = new Set(this.requests());
+    let todo = only ? [only] : [...known].filter((id) => full || this.heldRequests.has(id) || changed(id));
     for (let round = 0; round < MAX_PLANNING_ROUNDS && todo.length; round++) {
       seenAt = this.now();
-      const wroteTo: RequestId[] = [];
+      const wroteTo = new Set<RequestId>();
       for (const id of todo) {
         const starts: { request: RequestId; plan: JobPlan }[] = [];
         startsOf.set(id, starts);
@@ -482,11 +483,12 @@ export class Orchestrator {
             if (a.type === "event") {
               appendEventSafe(this.config.stateDir, a.event);
               wrote = true;
+              if (a.event.request !== id) wroteTo.add(a.event.request);
             } else {
               starts.push({ request: id, plan: a.plan });
             }
           }
-          if (wrote) wroteTo.push(id);
+          if (wrote) wroteTo.add(id);
           else this.planOffsets.set(id, this.folds.get(id)!.offset);
         } catch (e) {
           // One request's trouble doesn't stop the others; it shows on its page, once per error.
@@ -494,9 +496,12 @@ export class Orchestrator {
         }
       }
       // And those made meanwhile (a request planning made: a split, a routed text), and, after a round that wrote, text
-      // still to route: route-request is given the other requests as they are.
-      const routing = wroteTo.length ? [...startsOf.keys()].filter((id) => !wroteTo.includes(id) && this.load(id).s.kind === "unrouted") : [];
-      todo = only ? wroteTo : [...wroteTo, ...routing, ...this.requests().filter((id) => !startsOf.has(id))];
+      // still to route: route-request is given the other requests as they are. Not the others: one event re-planned
+      // every request, two seconds a tick.
+      const routing = wroteTo.size ? [...startsOf.keys()].filter((id) => !wroteTo.has(id) && this.load(id).s.kind === "unrouted") : [];
+      const made = this.requests().filter((id) => !known.has(id));
+      for (const id of made) known.add(id);
+      todo = only ? [...wroteTo].filter((id) => id === only) : [...new Set([...wroteTo, ...routing, ...made])];
     }
     let starts = [...startsOf.values()].flat();
     this.closePool(demand);

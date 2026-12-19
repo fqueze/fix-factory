@@ -78,6 +78,30 @@ describe("Orchestrator", () => {
     }
   });
 
+  it("after an event, plans that request again, not the others", async () => {
+    const { root, config, o } = setup();
+    try {
+      for (const r of ["r-a", "r-b"]) add(config.stateDir, { type: "request-created", request: r, kind: "try-push", text: "", rev: "def" });
+      // r-b has nothing to start: its events stay as they are.
+      add(config.stateDir, { type: "step", request: "r-b", step: "done" });
+      await o.startup();
+      await o.tick(true);
+      const planned: string[] = [];
+      const ctx = (o as unknown as { ctx: (s: { id: string }, v: unknown) => unknown }).ctx;
+      (o as unknown as { ctx: typeof ctx }).ctx = function (this: Orchestrator, s, v) {
+        planned.push(s.id);
+        return ctx.call(this, s, v);
+      };
+      appendEvent(config.stateDir, { type: "note", request: "r-a", text: "hi" });
+      await o.tick();
+      assert.ok(planned.includes("r-a"));
+      assert.ok(!planned.includes("r-b"));
+    } finally {
+      o.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("start-now starts a queued request's jobs regardless of the caps", async () => {
     const { root, config, o } = setup({ maxAgents: 0 });
     try {
