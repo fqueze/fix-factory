@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { guidesOf, withGuides } from "./guides.ts";
+import { guidesOf, withGuides, withUi } from "./guides.ts";
 import type { JobPlan } from "../orchestrator/plan.ts";
 
 const plan = (agent: JobPlan["agent"]): JobPlan => ({ purpose: { key: "k", what: "author" }, kind: "agent", name: "investigate-and-fix", cwd: "/w", files: [{ path: "/s/x.json", content: "{}" }], agent });
@@ -35,4 +35,10 @@ test("every guide a prompt names exists", () => {
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
     for (const name of guidesOf(f.slice(0, -3), readFileSync(dir + f, "utf8")).values()) readFileSync(`${dir}guides/${name}.md`, "utf8");
   }
+});
+
+test("{ui} is this factory's ui.ts, run by its node; a prompt without it is left alone", () => {
+  const p = plan({ sessionId: "a", resume: false, vars: { test: "t" } });
+  assert.equal(withUi(p, "Run {ui} guide.", "/f").agent!.vars!.ui, `${process.execPath} /f/src/cli/ui.ts`);
+  assert.equal(withUi(p, template, "/f"), p);
 });

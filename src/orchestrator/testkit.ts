@@ -3,7 +3,7 @@
 // handlers as the runner would.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { withGuides } from "../agents/guides.ts";
+import { withGuides, withUi } from "../agents/guides.ts";
 import { renderPrompt } from "../agents/run.ts";
 import type { EventInput } from "../state/events.ts";
 import { foldEvents } from "../state/fold.ts";
@@ -127,7 +127,7 @@ export class Scenario {
     if (plan.agent?.vars) {
       const read = (f: string) => readFileSync(fileURLToPath(new URL(`../../prompts/${f}.md`, import.meta.url)), "utf8");
       const template = read(plan.name);
-      renderPrompt(template, withGuides({ stateDir: "/state" }, ID, plan, template, (name) => read(`guides/${name}`)).agent!.vars!);
+      renderPrompt(template, withUi(withGuides({ stateDir: "/state" }, ID, plan, template, (name) => read(`guides/${name}`)), template, "/factory").agent!.vars!);
     }
     const job = `j-${++this.n}`;
     this.add({

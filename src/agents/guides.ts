@@ -3,6 +3,7 @@
 // can't be assumed to read the factory's repo: each guide a prompt names goes in its job plan as an input file under
 // the request's data dir, and the placeholder holds that file's path.
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { FactoryConfig, RequestId } from "../types.ts";
 import type { JobPlan } from "../orchestrator/plan.ts";
 import { dataPath } from "../orchestrator/plan.ts";
@@ -36,4 +37,11 @@ export function withGuides(config: Pick<FactoryConfig, "stateDir">, request: Req
   }
   if (!Object.keys(added).length) return plan;
   return { ...plan, files, agent: { ...plan.agent!, vars: { ...vars, ...added } } };
+}
+
+// {ui}: the command an agent runs to read where requests stand (src/cli/ui.ts), this factory's, with its own node.
+export function withUi(plan: JobPlan, template: string, factoryRoot: string): JobPlan {
+  const vars = plan.agent?.vars;
+  if (!vars || Object.hasOwn(vars, "ui") || !template.includes("{ui}")) return plan;
+  return { ...plan, agent: { ...plan.agent!, vars: { ...vars, ui: `${process.execPath} ${join(factoryRoot, "src", "cli", "ui.ts")}` } } };
 }

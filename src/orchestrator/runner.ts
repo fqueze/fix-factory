@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, relative } from "node:path";
 import { copyArtifacts, ITEM_NOTES_MAX_BYTES, itemDir } from "../lib/kept.ts";
 import { appendFeedback, buildAgentCommand, parseStreamJson, promptVersion, repairSwallowedParameters, renderPrompt, validateReport, type JsonSchema } from "../agents/run.ts";
-import { withGuides } from "../agents/guides.ts";
+import { withGuides, withUi } from "../agents/guides.ts";
 import { appendCommand } from "../state/commands.ts";
 import type { EventInput } from "../state/events.ts";
 import { appendEventSafe } from "./event-data.ts";
@@ -59,7 +59,8 @@ export function startPlan(deps: RunnerDeps, request: string, planned: JobPlan): 
   const { config } = deps;
   const job = newJobId();
   const promptFile = join(deps.factoryRoot, "prompts", `${planned.name}.md`);
-  const plan = planned.agent ? withGuides(config, request, planned, readFileSync(promptFile, "utf8"), (name) => readFileSync(join(deps.factoryRoot, "prompts", "guides", `${name}.md`), "utf8")) : planned;
+  const template = planned.agent ? readFileSync(promptFile, "utf8") : "";
+  const plan = planned.agent ? withUi(withGuides(config, request, planned, template, (name) => readFileSync(join(deps.factoryRoot, "prompts", "guides", `${name}.md`), "utf8")), template, deps.factoryRoot) : planned;
   writeFiles(plan.files ?? []);
   let cmd: string[];
   let stdinFile: string | undefined;
