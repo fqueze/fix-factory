@@ -13,7 +13,7 @@ import { row } from "./row.ts";
 import { fixBody, fixPatchBody, itemBody, jobLine, patchBody, requestJobs, type BodyEnv, type RowExtras } from "./bodies.ts";
 import { approveForm, pushRows } from "./push-rows.ts";
 import { testPlansPanel } from "./test-plans.ts";
-import { actionsHtml, askBlockHtml, control, copyFlag, controls, flagHtml, pastPlan, phabMenu, stackViewerLink, submitControlsHtml } from "./flags.ts";
+import { actionsHtml, askBlockHtml, control, copyFlag, controls, flagHtml, moreMenu, pastPlan, phabMenu, phabMenuItems, stackViewerLink, submitControlsHtml } from "./flags.ts";
 import type { RequestModel } from "../model/request.ts";
 import type { ViewEnv } from "./env.ts";
 import type { Control } from "../model/flags.ts";
@@ -36,11 +36,17 @@ export function requestBox(s: RequestSummary, body: Html | undefined, env: ViewE
       ${parts[1]}
       ${parts[2]}
       ${parts[3]}
-      ${s.oneStack ? html`<span class="rmenu">${s.menu ? phabMenu(s.id, s.menu, env) : null}</span>` : null}
+      <span class="rmenu">${requestMenu(s, env)}</span>
       ${actionsHtml(s.id, s.actions, env)}
     </summary>
     ${body ?? html`<div class="rbody" data-lazy><a href="${requestUrl(s.id)}">Open this request</a></div>`}
   </details>`;
+}
+
+// Its ⋯ menu: its own page in a new tab; with one stack, when Phabricator was last read.
+function requestMenu(s: RequestSummary, env: ViewEnv): Html {
+  const phab = s.oneStack && s.menu ? s.menu : undefined;
+  return moreMenu(html`<a class="btn small" href="${requestUrl(s.id)}" target="_blank" rel="noopener" title="This request alone, on its own page">Open in a new tab</a>${phab ? phabMenuItems(s.id, phab, env) : null}`, phab?.checking);
 }
 
 export function requestBody(m: RequestModel, env: RequestEnv): Html {

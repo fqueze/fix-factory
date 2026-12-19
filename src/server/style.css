@@ -215,23 +215,21 @@ details.fold > div { padding: 0 6px 4px; }
 .rline > .needs-you { color: var(--serious); font-weight: 600; }
 .rprompt { color: var(--text-secondary); }
 /* A request, folded or open (nothing moves as it opens): its title then what became of its items and its cost on one
-   line; on a second, what needs you then your prompt, cut where the line ends while folded, then its ⋯ once open. */
-details.req > summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+   line, then its ⋯; on a second, what needs you then your prompt, cut where the line ends while folded. */
+details.req > summary { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 details.req > summary > .rname { grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details.req > summary > .rsum { grid-column: 2; grid-row: 1; white-space: nowrap; }
 details.req > summary > .rright { grid-column: 3; grid-row: 1; }
 details.req > summary > .rline { grid-column: 1 / -1; grid-row: 2; }
-/* Out of the grid: its width never moves the cost above it. */
-details.req > summary { position: relative; }
-details.req > summary > .rmenu { position: absolute; right: 12px; top: 30px; }
-details.req[open] > summary:has(> .rmenu) > .rline { padding-right: 40px; }
-details.req:not([open]) > summary > .rmenu { display: none; }
+details.req > summary > .rmenu { grid-column: 4; grid-row: 1; }
+/* Its ⋯ menu open: over what's below the box. */
+details.req:has(> summary details.menu[open]) { overflow: visible; z-index: 5; }
 details.req:not([open]) > summary > .rline { grid-column: 1 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details.req > summary > .rline > * { display: inline; }
 details.req > summary > .rline > .needs-you:not(:last-child)::after { content: " · "; color: var(--text-muted); font-weight: normal; }
 /* A finished request, folded: one line, its title, what became of its items and its cost; hovered, its prompt on a
    second line. */
-#section-finished details.req:not([open]) > summary { grid-template-columns: minmax(0, 1fr) auto auto; padding: 6px 12px; row-gap: 0; }
+#section-finished details.req:not([open]) > summary { grid-template-columns: minmax(0, 1fr) auto auto auto; padding: 6px 12px; row-gap: 0; }
 #section-finished details.req:not([open]) > summary > .rname { grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #section-finished details.req:not([open]) > summary > .rsum { grid-column: 2; grid-row: 1; white-space: nowrap; }
 #section-finished details.req:not([open]) > summary > .rsum .pbar { display: none; }

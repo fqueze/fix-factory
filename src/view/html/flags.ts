@@ -107,11 +107,20 @@ export function actionsHtml(request: string, a: RequestActions, env: ViewEnv): H
   return join([phab, ...a.flags.map((n) => flagHtml(request, n, env)), ...a.refused.map((x) => refusedHtml(request, x))].filter((x) => x !== null), "");
 }
 
+// A ⋯ menu: what's rarely needed. checking: Phabricator is being read.
+export function moreMenu(items: Html, checking = false): Html {
+  return html`<details class="menu"><summary class="btn small" title="${checking ? "Checking Phabricator…" : "More"}">⋯</summary><div class="menu-items">${items}</div></details>`;
+}
+
 // When Phabricator was last read, and the button to read it now: rarely needed, in a ⋯ menu.
-export function phabMenu(request: string, m: PhabCheck, env: ViewEnv): Html {
-  return html`<details class="menu"><summary class="btn small" title="${m.checking ? "Checking Phabricator…" : "More"}">⋯</summary><div class="menu-items">${
+export function phabMenuItems(request: string, m: PhabCheck, env: ViewEnv): Html {
+  return html`${
     m.checking ? html`<span class="sub working">checking Phabricator…</span>` : commandButton(request, { cmd: "poll-phab" }, "Check Phabricator now", false, "Otherwise checked every 10 minutes while you're on the page, every few hours while you're away")
-  }${m.last ? html`<span class="sub">last checked ${since(m.last, env.now)} ago</span>` : null}</div></details>`;
+  }${m.last ? html`<span class="sub">last checked ${since(m.last, env.now)} ago</span>` : null}`;
+}
+
+export function phabMenu(request: string, m: PhabCheck, env: ViewEnv): Html {
+  return moreMenu(phabMenuItems(request, m, env), m.checking);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
