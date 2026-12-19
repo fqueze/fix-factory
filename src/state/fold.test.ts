@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Event } from "../types.ts";
 import type { EventInput } from "./events.ts";
-import { foldEvents } from "./fold.ts";
+import { folder, foldEvents } from "./fold.ts";
 
 const R = "r1";
 let clock = 0;
@@ -577,4 +577,17 @@ test("a finding its author reports again keeps where you sent, dropped or filed 
   assert.ok(s.findingsDropped?.includes("j2:2"));
   assert.equal(s.findingsFiled?.["j2:1"], 123);
   assert.ok(!s.findingsSent?.["j2:0"] && !s.findingsDropped?.includes("j2:0") && s.findingsFiled?.["j2:0"] === undefined);
+});
+
+test("a fold that goes on: each state has its jobs as they were then, a job unchanged since shared", () => {
+  const f = folder(ev({ type: "request-created", kind: "burndown", text: "burn down" }));
+  const started = (job: string) => ev({ type: "job-started", job, kind: "script", name: "x", pid: 1, pidStartTime: 1, cmd: [], cwd: "/", codeVersion: "t" } as Input);
+  f.apply([started("j1"), started("j2")]);
+  const before = f.state();
+  f.apply([ev({ type: "job-finished", job: "j1", exitCode: 0, durationMs: 1 })]);
+  const after = f.state();
+  assert.equal(before.jobs.j1.endedAt, undefined);
+  assert.equal(after.jobs.j1.exitCode, 0);
+  assert.equal(after.jobs.j2, before.jobs.j2);
+  assert.deepEqual(Object.keys(after), Object.keys(before));
 });

@@ -135,6 +135,18 @@ function pushWaitsIn(s: RequestState, view: View, path: string): boolean {
   return Object.values(s.pushes).some((p) => !p.rev && p.declined === undefined && view.byKey.get(`dry-run:${p.id}`)?.find(succeeded)?.purpose.cwd === path);
 }
 
+// The worktree a directory is in (its top directory under worktreesDir), or undefined; each directory's found once.
+const worktreeRoots = new Map<string, Map<string, string | undefined>>();
+function worktreeRoot(worktreesDir: string, cwd: string): string | undefined {
+  let roots = worktreeRoots.get(worktreesDir);
+  if (!roots) worktreeRoots.set(worktreesDir, (roots = new Map()));
+  if (roots.has(cwd)) return roots.get(cwd);
+  const rel = relative(worktreesDir, cwd);
+  const root = !rel.startsWith("..") && rel !== "" ? join(worktreesDir, rel.split("/")[0]) : undefined;
+  roots.set(cwd, root);
+  return root;
+}
+
 export function itemWorktrees(s: RequestState, view: View, worktreesDir: string): ItemWorktree[] {
   const out = new Map<string, ItemWorktree>();
   // Each worktree's jobs, and its latest removal, in one walk of the jobs.
@@ -146,11 +158,16 @@ export function itemWorktrees(s: RequestState, view: View, worktreesDir: string)
     const r = /^wt-restore:([^:]+):/.exec(x.purpose.key);
     if (r && x.purpose.what === "worktree") restores.set(r[1], succeeded(x) ? x : (restores.get(r[1]) ?? null));
     const a = x.purpose.what === "author" ? /^author:([^:@]+)(@\d+)?:/.exec(x.purpose.key) : null;
-    if (a && (a[2] ?? "") === itemEpochOf(view, a[1])) authors.set(a[1], [...(authors.get(a[1]) ?? []), x]);
-    const rel = relative(worktreesDir, x.cwd);
-    if (!rel.startsWith("..") && rel !== "") {
-      const root = join(worktreesDir, rel.split("/")[0]);
-      jobsIn.set(root, [...(jobsIn.get(root) ?? []), x]);
+    if (a && (a[2] ?? "") === itemEpochOf(view, a[1])) {
+      const list = authors.get(a[1]);
+      if (list) list.push(x);
+      else authors.set(a[1], [x]);
+    }
+    const root = worktreeRoot(worktreesDir, x.cwd);
+    if (root !== undefined) {
+      const list = jobsIn.get(root);
+      if (list) list.push(x);
+      else jobsIn.set(root, [x]);
     }
     const m = /^remove:([^:]+)/.exec(x.purpose.key);
     if (m && succeeded(x)) removals.set(m[1], x);

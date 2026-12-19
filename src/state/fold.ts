@@ -11,7 +11,7 @@
 // - pushes keep creation order as long as push ids aren't integer-like strings
 //   (JavaScript orders those keys first).
 import { createHash } from "node:crypto";
-import type { Dep, Event, InvestigateReport, ItemView, PatchId, PatchView, PushView, RefusedCommand, RequestState, TriageTryReport } from "../types.ts";
+import type { Dep, Event, InvestigateReport, ItemView, JobId, JobView, PatchId, PatchView, PushView, RefusedCommand, RequestState, TriageTryReport } from "../types.ts";
 
 const MAX_REFUSED = 5;
 
@@ -43,6 +43,8 @@ export function foldEvents(events: readonly Event[]): RequestState {
 }
 
 // A fold that goes on: apply() the events appended since, state() whenever (a copy, sharing nothing with the fold).
+// Its jobs (most of a big request's state) are copied once each, again only after an event of theirs: states share
+// them, as they're never changed.
 export function folder(first: Event): { apply(events: readonly Event[]): void; state(): RequestState } {
   const s: RequestState = {
     id: first.request,
@@ -97,8 +99,11 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
 
   const push = (id: string): PushView => (s.pushes[id] ??= { id, purpose: "", command: [] });
 
+  const jobCopies = new Map<JobId, JobView>();
   const apply = (events: readonly Event[]): void => {
     for (const e of events) {
+      // The only events that change a job (job-started, job-finished, agent-report) name it.
+      if ("job" in e && typeof e.job === "string") jobCopies.delete(e.job);
       switch (e.type) {
         case "request-created":
           s.id = e.request;
@@ -613,7 +618,22 @@ export function folder(first: Event): { apply(events: readonly Event[]): void; s
       p.replyDrafts = drafts.map(([commentId, { text, after, t }]) => ({ commentId, text, ...(after && t === latest ? { after } : {}) }));
     }
     s.refused = refused;
-    return stripUndefined(s);
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(s)) {
+      if (v === undefined) continue;
+      if (k !== "jobs") {
+        copy[k] = stripUndefined(v);
+        continue;
+      }
+      const jobs: Record<JobId, JobView> = {};
+      for (const [id, job] of Object.entries(s.jobs)) {
+        let c = jobCopies.get(id);
+        if (!c) jobCopies.set(id, (c = stripUndefined(job)));
+        jobs[id] = c;
+      }
+      copy.jobs = jobs;
+    }
+    return copy as unknown as RequestState;
   };
   return { apply, state };
 }
