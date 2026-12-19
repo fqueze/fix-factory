@@ -1,87 +1,32 @@
-import { basename } from "node:path";
 import { ANNOTATIONS_ITEM, needsMetaBug as stackNeedsMetaBug, sameBugDraft } from "../../state/meta-bug.ts";
-import { md, remarkup } from "./md.ts";
-import { capitalized, frontmatter, type Frontmatter } from "./remarkup.ts";
+import { md } from "./md.ts";
 import { findingsOf, isOpen, type FindingEntry } from "../../state/issue-findings.ts";
-import { REQUEST_STEPS } from "../commands.ts";
 import { configEntries, inWords, requestSummary } from "../../view/model/summary.ts";
 export { requestSummary };
 import { buildSummary } from "../../view/model/summary.ts";
 import { summaryParts } from "../../view/html/summary.ts";
-import { buildRows, closedTip, fixRowState, ICON_TIPS, patchBucket, patchClass, patchStatus, rowClass, rowPatches, type Rows } from "../../view/model/rows.ts";
+import { buildRows, fixRowState, ICON_TIPS, patchBucket, patchClass, patchStatus, rowClass, rowPatches, type Rows } from "../../view/model/rows.ts";
 import { patchLineState, rowIcon, rowState } from "../../view/html/rows.ts";
-import { buildTestPlans, livePatches, liveStacks, settingTestPlan } from "../../view/model/test-plans.ts";
-import { lineDiff, reviseTestPlanBox, testPlanBody, testPlansPanel as testPlansPanelHtml } from "../../view/html/test-plans.ts";
+import { buildTestPlans, livePatches, liveStacks } from "../../view/model/test-plans.ts";
+import { lineDiff, testPlansPanel as testPlansPanelHtml } from "../../view/html/test-plans.ts";
 export { lineDiff };
-import type { BugDraft, InlineComment, ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, Regression, RequestState, ReviewPatchReport, ReviewerStatus, StackView } from "../../types.ts";
-import { reviewStatus, unapproved } from "../../state/approval.ts";
-import { isAnswered } from "../../state/landing.ts";
+import type { ItemId, ItemView, PatchId, JobView, NeedsUser, PatchView, PushView, RequestState, StackView } from "../../types.ts";
 import { escapeHtml, html, join, raw, type Html } from "../html.ts";
-import { actionsSummary, flagCopy, flagPlaceOf, renderAction, recoveryAnswers, pollPhabButton, pushDebugButton, terminalButton, verifyStackButton, verifyStackBox, redoAnnotationsButton, approvePushControls, bugBox, continueBox, copyButton, handBackButton, flagControls, flagItemOf, planFindingsButton, fixFindingButton, dropFindingButton, fileFindingButton, flagText, plannedLabel, recoveryPlanFor, hasAuthorSession, stackViewerLink, submitControls, singleSubmitEntry, submitUpToEntry, summaryId, untakenFix } from "./actions.ts";
-import { answerTo } from "../review-annotations.ts";
-import { SETTLED, SUBMIT_HOLD_MS, TERMINAL } from "../../orchestrator/next.ts";
+import { actionsSummary, flagCopy, flagPlaceOf, renderAction, recoveryAnswers, pollPhabButton, pushDebugButton, terminalButton, verifyStackButton, verifyStackBox, redoAnnotationsButton, approvePushControls, bugBox, handBackButton, flagControls, flagItemOf, planFindingsButton, fixFindingButton, dropFindingButton, fileFindingButton, flagText, plannedLabel, recoveryPlanFor, hasAuthorSession, stackViewerLink, submitControls, singleSubmitEntry, submitUpToEntry, untakenFix } from "./actions.ts";
+import { patchViewLink } from "../../view/html/links.ts";
+import { buildBodies, requestJobs as requestJobsOf, patchExtras, type Bodies, type PatchExtras } from "../../view/model/bodies.ts";
+import { fixBody, fixPatchBody, itemBody, needsExtras, patchBody, requestJobs as requestJobsHtml } from "../../view/html/bodies.ts";
+import { buildPushes, buildPushRows, Indexes, pushList as pushListOf, type PushRow as PushRowModel, isWaiting, pushExtras, type PushBody, type PushExtras } from "../../view/model/pushes.ts";
+import { pushRows } from "../../view/html/push-rows.ts";
+import { bodyEnvOf } from "./activity.ts";
+import { SETTLED } from "../../orchestrator/next.ts";
 import { outOfLatestFix } from "../../state/patch-ids.ts";
-import { shortHash } from "../../orchestrator/plan.ts";
-import { groupJobs, jobLine } from "./activity.ts";
-import { flagAsk, itemBucket, itemSentence, needsYouDetail, needsYouLine, progressLine, requestProgress, submittedDetail, type Bucket } from "./progress.ts";
-import {
-  actionKind,
-  bugUrl,
-  commandFields,
-  elapsed,
-  stackOfPatch,
-  descriptionLeftOut,
-  enterBugUrl,
-  bugDraftData,
-  metaBugUrl,
-  foldContent,
-  formatCost,
-  formatDate,
-  groupLabel,
-  itemShortName,
-  linkRequestText,
-  groupLinks,
-  hasBug,
-  isDraft,
-  isDropped,
-  isLandable,
-  landedOutside,
-  landoReady,
-  landoUrl,
-  jobLabel,
-  itemOf,
-  needsMetaBug,
-  needsYou,
-  plural,
-  patchTitle,
-  phabUrl,
-  PHAB_ICON,
-  profileUrl,
-  pushName,
-  pushStatus,
-  costOf,
-  requestCost,
-  shownCost,
-  requestName,
-  requestUrl,
-  routeOutcome,
-  sectionOf,
-  stackPatches,
-  stateClass,
-  pushResultClass,
-  pushUrl,
-  type RenderContext,
-  type StateClass,
-  regressionStatus,
-  selfReview,
-  isLanded,
-  itemFileLink,
-  firstOf,
-  submitChecks,
-  jobsOf,
-  renderScope,
-  scoped,
-} from "./common.ts";
+import { jobLine } from "./activity.ts";
+import { diff } from "../../view/html/diff.ts";
+export { configTable, parseConfig } from "../../view/html/failure.ts";
+export { diff };
+import { flagAsk, itemBucket, itemSentence, type Bucket } from "./progress.ts";
+import { actionKind, bugUrl, commandFields, elapsed, descriptionLeftOut, enterBugUrl, bugDraftData, metaBugUrl, foldContent, formatDate, groupLabel, itemShortName, linkRequestText, groupLinks, hasBug, isDraft, isDropped, isLandable, jobLabel, itemOf, needsYou, plural, patchTitle, phabUrl, PHAB_ICON, profileUrl, costOf, shownCost, requestUrl, sectionOf, stackPatches, stateClass, type RenderContext, type StateClass, selfReview, isLanded, itemFileLink, submitChecks, jobsOf, renderScope, scoped } from "./common.ts";
 
 // One line per request; the body only when expanded, so the overview stays small.
 export function renderRequest(r: RequestState, ctx: RenderContext, open = ctx.open?.includes(r.id) ?? false): Html {
@@ -237,7 +182,6 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
   const rest = pushes.filter((p) => !planned.includes(p) && !declined.includes(p));
   // In sight: the pushes waiting for you or running; the finished ones are a click away.
   const active = [...planned, ...rest.filter((p) => !p.result)];
-  const finished = rest.filter((p) => p.result);
   const shownPlans = new Set(r.needsUser.map((n) => recoveryPlanFor(r, n)));
   const plans = r.recoveryPlans.filter((p) => !shownPlans.has(p));
   // What you told the factory in the box below is worked on right above it; the request's other running jobs are
@@ -298,7 +242,7 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
             html`${tryCheck ? html`<span class="checks sec-check"><span class="bad">${tryCheck.text}</span></span>` : null}${planned.length > 1 ? html`<span class="sec-controls">${approvePushControls(r, planned, back)}</span>` : null}`,
             pushable ? html`<span class="sec-link">${verifyStackButton()}</span>` : null,
           ),
-          () => html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${pushRows(r, ctx, active, finished, declined)}${active.length ? null : nextPushLine(r)}`,
+          () => html`${pushable ? verifyStackBox(r.id, back) : null}${askedPush(r)}${pushRows(r.id, pushListOf(r), { rows: pushRowsOf(r, ctx), bodies: pushesOf(r, ctx) }, bodyEnvOf(r, ctx), (id) => pushExtrasOf(r, r.pushes[id], ctx))}${active.length ? null : nextPushLine(r)}`,
         )
       : null}
     ${notesFold(r, plans)}
@@ -310,18 +254,6 @@ export function renderRequestBody(r: RequestState, ctx: RenderContext): Html {
 
 // The pushes waiting for you, then those running, then the latest finished ones, the others a click away; after them
 // all, those declined or withdrawn, folded, a line each until hovered.
-const FINISHED_SHOWN = 5;
-function pushRows(r: RequestState, ctx: RenderContext, active: PushView[], finished: PushView[], declined: PushView[]): Html | null {
-  const shown = [...active, ...finished.slice(0, FINISHED_SHOWN)];
-  const rest = finished.slice(FINISHED_SHOWN);
-  const gone = declined.length
-    ? html`<details class="fold declined" data-fold="declined-pushes"><summary>${declined.length} declined or withdrawn</summary>${foldContent(r, ctx, "declined-pushes", () => html`<div class="rows compact-rows">${declined.map((p) => pushRowOf(r, p, ctx))}</div>`)}</details>`
-    : null;
-  if (!shown.length && !gone) return null;
-  return html`${shown.length ? html`<div class="rows">${shown.map((p) => pushRowOf(r, p, ctx))}</div>` : null}${
-    rest.length ? html`<details class="fold rest" data-fold="finished-rest"><summary>+${rest.length} more</summary>${foldContent(r, ctx, "finished-rest", () => html`<div class="rows">${rest.map((p) => pushRowOf(r, p, ctx))}</div>`)}${gone}</details>` : gone
-  }`;
-}
 
 // The folder is already in the request's title.
 // The requests a split made, and the one it came from.
@@ -424,10 +356,6 @@ function phabCheck(r: RequestState, ctx: RenderContext): Html {
   }${last ? html`<span class="sub">last checked ${elapsed(last, ctx)} ago</span>` : null}</div></details>`;
 }
 
-// The bugs of the stacks' patches, which a meta bug tracks.
-function stackBugs(r: RequestState): number[] {
-  return [...new Set(Object.values(r.stacks).flatMap((s) => stackPatches(r, s)).flatMap((p) => (hasBug(p) ? [p.bug] : [])))];
-}
 
 // Outside burndowns, there's no drafted meta bug: when nothing needs one, filing one to track the stack's bugs is up to
 // you, and doesn't hold back submitting.
@@ -569,6 +497,15 @@ function viewParts(r: RequestState, ctx: RenderContext, fold: string): { icon: H
   return { icon: rowIcon(r.id, fold, m), stateLine: rowState(r.id, fold, m, ctx.now) };
 }
 
+// What its rows show once opened, from the request's model.
+function bodiesOf(r: RequestState, ctx: RenderContext): Bodies {
+  return scoped(r, "bodies", () => buildBodies(r, ctx));
+}
+function extrasOf(r: RequestState, p: PatchView, ctx: RenderContext): PatchExtras {
+  const m = bodiesOf(r, ctx).patches[p.id];
+  return needsExtras(m) ? patchExtras(r, m, ctx.readData ?? (() => undefined), () => ctx.interdiff?.(p)) : {};
+}
+
 // Once a group has a reviewed patch, the patch's row replaces the group's.
 function itemRows(r: RequestState, i: ItemView, ctx: RenderContext): Html {
   const ps = rowPatches(r, i);
@@ -582,10 +519,6 @@ function costLabel(r: RequestState, i: ItemView, ctx: RenderContext): Html | nul
   return c.usd > 0 ? html`<a class="cost" href="${profileUrl(ctx, r.id, i.id)}" target="_blank" rel="noopener" title="Agent cost of this item so far${c.running ? ", with an estimate for its running agent" : ""}: its profile">${shownCost(c)}</a>` : null;
 }
 
-function stateText(r: RequestState, i: ItemView, ctx: RenderContext): Html {
-  const s = itemSentence(r, i, ctx);
-  return html`${s.text}${s.detail ? `: ${s.detail}` : null}`;
-}
 
 
 
@@ -595,10 +528,6 @@ function stateText(r: RequestState, i: ItemView, ctx: RenderContext): Html {
 
 
 function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
-  const sentence = itemSentence(r, i, ctx);
-  const patches = Object.values(r.patches).filter((p) => p.item === i.id);
-  // Its worktree may have been removed: reopening restores it first.
-  const reopen = stateClass(i.state) === "closed" && hasAuthorSession(r, i.id) && !r.needsUser.some((n) => n.item === i.id);
   const debug = i.state === "waiting for a try repro" ? ((i.lastReport?.report as { commits?: string[] } | undefined)?.commits ?? []) : [];
   const debugTitles = debug.map((sha) => ctx.commitTitle?.(sha)).filter((t) => t !== undefined);
   const named = debugTitles.length === debug.length ? debugTitles : [];
@@ -621,29 +550,10 @@ function groupRow(r: RequestState, i: ItemView, ctx: RenderContext): Html {
     trust: trustLine(r, i, ctx),
     ask: askBlock(r, i, ctx, []),
     lazy: { r, ctx },
-    body: () => html`${failure(r, i)}${investigationHtml(i) ? html`<h4 class="part">The fix</h4>${investigationHtml(i)}` : null}${debugCommitsHtml(r, i)}${talkBox(r, i, ctx)}${sentence.ask ? null : sentence.controls ? html`<div class="jobctl">${sentence.controls}</div>` : null}${patches
-      .filter((p) => isDropped(r, p))
-      .map((p) => html`<div>Dropped patch: “${patchTitle(p)}” ${viewLink(r, p)}</div>`)}${
-      reopen ? html`<div class="jobctl">${continueBox(r.id, i.id, requestUrl(r.id), false, "Reopen it: tell its author what to do…")}</div>` : null
-    }${itemJobs(r, i, ctx)}`,
+    body: () => itemBody(r.id, bodiesOf(r, ctx).items[i.id], bodyEnvOf(r, ctx)),
   });
 }
 
-// Whatever its state, you can tell its author what to change, or close it; a group asking you has these in its
-// question (when its ⚑'s controls have them: one approving a try push hasn't), a closed one Reopen.
-// On a patch's row, what you say is a comment on its fix: listed under Your comments with its answer.
-function talkBox(r: RequestState, i: ItemView, ctx: RenderContext, p?: PatchView): Html | null {
-  const s = itemSentence(r, i, ctx);
-  if ((s.ask && s.talks !== false) || s.cls === "run" || ["fixed", "landed", "left as-is", "handed back", "taken over"].includes(i.state)) {
-    return null;
-  }
-  if (!hasAuthorSession(r, i.id)) return null;
-  return html`<div class="jobctl">${
-    p
-      ? html`<form class="inline cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "comment-fix", request: r.id, patch: p.id }], requestUrl(r.id))}<textarea class="oneline" name="text" required rows="1" placeholder="Tell its author what to do…"></textarea><button class="btn small" title="Resumes its author's session with your message; its patch then goes through lint and critical review again">Send</button></form>`
-      : continueBox(r.id, i.id, requestUrl(r.id))
-  }</div>`;
-}
 
 // Whether the factory may still be told to stop working on a group: the row's Close.
 function closable(r: RequestState, i: ItemView, ctx: RenderContext): boolean {
@@ -655,79 +565,7 @@ function closeButton(r: RequestState, i: ItemView): Html {
   return handBackButton(r.id, i.id, requestUrl(r.id));
 }
 
-// Agents can't push to try; you can let its author make one push (it may be running).
-// The failure a group is about: its message, its tests when there are several, and where it failed, laid out like
-// tests.firefox.dev's pass/fail table (its rates are a click away).
-function failure(r: RequestState, i: ItemView, prefix: string | null = "The failure"): Html {
-  const g = i.group;
-  if (g.task !== undefined) {
-    const body = html`<div class="failure">${g.message}</div>${g.tests.length ? html`<div class="sub">${g.tests.join(", ")}</div>` : null}<div class="testplan">${md(g.task, g.tests)}</div>`;
-    return prefix === null ? body : html`<h4 class="part">The work item</h4><div class="partbody">${body}</div>`;
-  }
-  const tests = g.tests.length > 1 ? g.tests.map((t) => (r.folder && t.startsWith(`${r.folder}/`) ? t.slice(r.folder.length + 1) : t)).join(", ") : null;
-  const dashboard = /\.(toml|ini)$/.test(g.tests[0]) ? null : html` · <a href="https://tests.firefox.dev/test.html?test=${encodeURIComponent(g.tests[0])}" target="_blank" rel="noopener">rates on tests.firefox.dev ↗</a>`;
-  const rate = g.ratePerWeek === undefined ? null : html` · ${g.ratePerWeek} failures/week`;
-  const body = html`<div class="failure">${g.message}</div>${tests ? html`<div class="sub">${tests}</div>` : null}${
-    g.configs.length ? html`${configTable(g.configs)}<div class="sub">${plural(g.configs.length, "config")}${rate}${dashboard}</div>` : null
-  }`;
-  return prefix === null ? body : html`<h4 class="part">${prefix}</h4><div class="partbody">${body}</div>`;
-}
 
-// On a patch's row: its cause, then the failure in one sentence and where it failed.
-function whyPart(r: RequestState, i: ItemView): Html {
-  return html`${investigationHtml(i)}<h4 class="part">${i.group.task !== undefined ? "The work item" : "The failure"}</h4><div class="partbody">${failureLine(r, i)}</div>`;
-}
-
-// Why a push wasn't made, from its push job's error: mach try's last line (Lando's reason), not its progress lines.
-function pushError(error: string | undefined): string {
-  const lines = (error ?? "").split("\n").map((l) => l.trim().replace(/^- /, "")).filter(Boolean);
-  return lines.at(-1) ?? "its push failed";
-}
-
-// The harness's words for a failure it retried in a fresh browser, which say nothing on their own.
-const RETRIED = /^Test had failures, will retry$/;
-
-// “Failed, then passed when retried in a fresh browser · 3 failures/week · rates on tests.firefox.dev ↗”, then where,
-// laid out like tests.firefox.dev's pass/fail table.
-function failureLine(r: RequestState, i: ItemView): Html {
-  const g = i.group;
-  if (g.task !== undefined) return html`<div class="failure">${g.message}</div>`;
-  const what = RETRIED.test(g.message) ? "Failed, then passed when retried in a fresh browser" : g.message;
-  const rate = g.ratePerWeek === undefined ? null : html` · ${g.ratePerWeek} failures/week`;
-  const dashboard = /\.(toml|ini)$/.test(g.tests[0]) ? null : html` · <a href="https://tests.firefox.dev/test.html?test=${encodeURIComponent(g.tests[0])}" target="_blank" rel="noopener">rates on tests.firefox.dev ↗</a>`;
-  return html`<div class="failure">${what}${rate}${dashboard}</div>${g.configs.length ? configTable(g.configs) : null}`;
-}
-
-const OSES: [RegExp, string][] = [[/^linux/, "Linux"], [/^macosx/, "macOS"], [/^windows/, "Windows"], [/^android/, "Android"]];
-const BUILDS = ["opt", "debug", "asan", "tsan", "ccov"];
-
-// test-linux2404-64-shippable/opt-mochitest-browser-chrome-swr → Linux, opt, browser-chrome-swr.
-export function parseConfig(config: string): { os: string; build: string; suite: string } | undefined {
-  const m = /^(?:test-)?([^/]+)\/([a-z]+)-(.+)$/.exec(config);
-  const os = m && OSES.find(([re]) => re.test(m[1]))?.[1];
-  if (!m || !os) return undefined;
-  const variant = /-(asan|tsan|ccov)(?:-|$)/.exec(m[1])?.[1];
-  // Chunks are one job, as on tests.firefox.dev.
-  return { os, build: variant ?? m[2], suite: m[3].replace(/^mochitest-/, "").replace(/-\d+$/, "") };
-}
-
-export function configTable(configs: string[]): Html {
-  const parsed = configs.map((c) => ({ c, p: parseConfig(c) }));
-  const known = parsed.filter((x) => x.p);
-  const oses = OSES.map(([, os]) => os).filter((os) => known.some((x) => x.p!.os === os));
-  const rows = [...new Set(known.map((x) => `${x.p!.build} ${x.p!.suite}`))].sort((a, b) => {
-    const [ba, sa] = a.split(" ");
-    const [bb, sb] = b.split(" ");
-    return (BUILDS.indexOf(ba) + 1 || 99) - (BUILDS.indexOf(bb) + 1 || 99) || sa.localeCompare(sb);
-  });
-  const others = parsed.filter((x) => !x.p).map((x) => x.c);
-  return html`${rows.length ? html`<table class="ptable"><thead><tr><th>Job</th>${oses.map((os) => html`<th>${os}</th>`)}</tr></thead><tbody>${rows.map((row) => {
-    return html`<tr><td class="mono">${row}</td>${oses.map((os) => {
-      const here = known.filter((x) => x.p!.os === os && `${x.p!.build} ${x.p!.suite}` === row).map((x) => x.c);
-      return here.length ? html`<td><span class="failbadge" title="${here.join("\n")}">FAIL</span></td>` : html`<td class="none">—</td>`;
-    })}</tr>`;
-  })}</tbody></table>` : null}${others.length ? html`<div class="sub">${others.join(", ")}</div>` : null}`;
-}
 
 // What a patch shows of itself, whether alone on its row or as a line of its fix's row.
 function patchParts(r: RequestState, p: PatchView, ctx: RenderContext) {
@@ -762,7 +600,6 @@ function patchParts(r: RequestState, p: PatchView, ctx: RenderContext) {
     flag: own.some(onLine) ? html`${own.filter(onLine).map((n) => html`<span class="flagitem" data-key="${n.key}"><b>${n.action}</b>${n.detail ? html` <span class="sub">${n.detail}</span>` : null}${flagCopy(r, n)}${flagControls(r, n, ctx)}</span>`)}` : null,
     rest: own.filter((n) => !onLine(n)).map((n) => renderAction(r, n, ctx)),
     under: bugBoxShown ? bugDraftBox(r, p, back, ctx) : null,
-    body: () => html`${testPlanSection(r, p, back)}${yourComments(r, p)}${p.deps.map((d) => depLine(r, d))}${reviewBox(r, p, p.interdiffFile === undefined ? undefined : ctx.interdiff?.(p))}${p.revision === undefined ? sinceApprovedBox(r, p, ctx) : null}${leftFindings(r, p, ctx)}`,
   };
 }
 
@@ -770,7 +607,6 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
   const parts = patchParts(r, p, ctx);
   const { item, landable } = parts;
   const sentence = item ? itemSentence(r, item, ctx) : undefined;
-  const landed = isLanded(r, p);
   // A "file the bug" ⚑'s buttons are the bug box's.
   // The bug box stands for the item's controls while its bug is to be filed, unless another ⚑ of it is what its sentence asks.
   const controls = parts.bugBoxShown && r.needsUser.some((n) => n.patch === p.id && actionKind(n, r) === "file-bug") && !otherFlag(r, item) ? null : sentence?.controls;
@@ -780,8 +616,6 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
   // An item whose patches are all drafts asks on its first draft's row.
   const mine = item === undefined ? [] : Object.values(r.patches).filter((x) => x.item === item.id && !isDropped(r, x));
   const asks = item !== undefined && (mine.find((x) => !isDraft(r, x) || stacked.has(x.id)) ?? mine[0]) === p;
-  // Your approval, when its icon shows something else (its group waiting for the stack's try push).
-  const approvedByYou = p.revision === undefined && parts.cls !== "draft" && reviewStatus(p, ctx.fingerprint) === "approved";
   return row({
     you: parts.yours.some((n) => !selfReview(n, r)) || (asks && item !== undefined && r.needsUser.some((n) => flagItemOf(r, n) === item.id && !selfReview(n, r))),
     anchor: html`id="patch-${p.id}" data-patch="${p.id}"`,
@@ -804,15 +638,10 @@ function patchRow(r: RequestState, p: PatchView, ctx: RenderContext): Html {
     })(),
     under: parts.under,
     lazy: { r, ctx },
-    // The patch's own parts, then its item's, set off by a line, as on a fix of several patches.
-    body: () =>
-      html`${parts.body()}${item ? talkBox(r, item, ctx, p) : null}${
-        item
-          ? html`<div class="shared">${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence?.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}</div>`
-          : controls && !sentence?.ask
-            ? html`<div class="jobctl">${controls}</div>`
-            : null
-      }`,
+    body: () => {
+      const b = bodiesOf(r, ctx);
+      return patchBody(r.id, b, b.patches[p.id], extrasOf(r, p, ctx), bodyEnvOf(r, ctx));
+    },
   });
 }
 
@@ -822,7 +651,6 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
   const item = itemOf(r, ps[0])!;
   const parts = ps.map((p) => patchParts(r, p, ctx));
   const sentence = itemSentence(r, item, ctx);
-  const covered = Object.values(r.items).filter((i) => ps.some((p) => i.coveredBy === p.id));
   const landable = parts.every((x) => x.landable);
   // Each patch's revision, bug and title where a row's name is, its own links at its end; under it, what's its own (its
   // review, landable, what it waits for you to do), where a row's state is.
@@ -856,10 +684,7 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
       state: html``,
       under: parts[n].under,
       lazy: { r, ctx },
-      body: () => {
-        const b = parts[n].body();
-        return html`${b.value.trim() ? b : html`<p class="sub">No test plan, review or comment on this patch yet.</p>`}${talkBox(r, item, ctx, p)}`;
-      },
+      body: () => fixPatchBody(r.id, bodiesOf(r, ctx).items[item.id], bodiesOf(r, ctx).patches[p.id], extrasOf(r, p, ctx), bodyEnvOf(r, ctx)),
     }),
   )}${row({
     you,
@@ -875,8 +700,7 @@ function fixRow(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
     stateLine: rowState(r.id, `fix-${item.id}`, fixModel, ctx.now),
     trust,
     lazy: { r, ctx },
-    body: () =>
-      html`${whyPart(r, item)}${debugCommitsHtml(r, item)}${controls && !sentence.ask ? html`<div class="jobctl">${controls}</div>` : null}<h4 class="part">What the factory did</h4>${itemJobs(r, item, ctx)}`,
+    body: () => fixBody(r.id, bodiesOf(r, ctx).items[item.id], bodyEnvOf(r, ctx)),
   })}`;
   const ask = (() => {
     const group = askBlock(r, item, ctx, [], controls !== null);
@@ -898,19 +722,6 @@ function patchRows(r: RequestState, ps: PatchView[], ctx: RenderContext): Html {
   return html`${out}`;
 }
 
-// What you told its author, each with the answer of the run it started (its summary starts with one line per point).
-function yourComments(r: RequestState, p: PatchView): Html | null {
-  if (!p.yourComments?.length) {
-    return null;
-  }
-  const answer = (key: string): Html => {
-    const a = answerTo(r, key);
-    if (a.state === "none") return html`<span class="sub">not answered yet</span>`;
-    if (a.state === "running") return html`<span class="working">being answered</span>`;
-    return a.state === "answered" ? html`${md(a.text)}` : html`<span class="sub">${a.error ?? "no answer"}</span>`;
-  };
-  return html`<h4 class="part">Your comments</h4>${p.yourComments.map((c) => html`<div class="yourcomment"><div class="comment-text">${md(c.text)}</div><div class="answer"><b>Its answer</b>${answer(c.key)}</div></div>`)}`;
-}
 
 // The test plans of a stack's patches, in a panel its button opens (src/view/html/test-plans.ts), its agents' lines the
 // server's still.
@@ -921,27 +732,6 @@ function testPlansPanel(r: RequestState, s: StackView, ctx: RenderContext): Html
   return testPlansPanelHtml(m, legacy);
 }
 
-// Its test plan for reviewers, as Phabricator will show it: copied, set on its revision with a click (the factory's
-// one write to Phabricator), or revised by the agent that wrote it.
-function testPlanSection(r: RequestState, p: PatchView, back: string): Html | null {
-  const text = p.testPlan ?? p.testPlanSent?.text;
-  if (text === undefined) {
-    return null;
-  }
-  const sent = p.testPlanSent;
-  const id = `test-plan-${p.id}`;
-  const status = sent ? html`<span class="sub">on D${sent.revision} since ${formatDate(sent.t)}${sent.text !== text ? ", not this version" : ""}</span>` : null;
-  // Being set: the button would come back until Phabricator has it.
-  const setting = settingTestPlan(r, p);
-  const set =
-    p.revision === undefined || sent?.text === text
-      ? null
-      : setting
-        ? html`<span class="sub working">setting it on D${p.revision}</span>`
-        : html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-test-plan", request: r.id, patch: p.id, text }], back)}<button class="btn small primary">${sent ? `Update D${p.revision}'s test plan` : `Set as D${p.revision}'s test plan`}</button></form>`;
-  const revise = p.testPlan === undefined ? null : reviseTestPlanBox(r.id, p.id, back, id);
-  return html`<div class="parthead"><h4 class="part">Test plan</h4>${status}<textarea hidden id="${id}">${text}</textarea>${revise ? null : html`<button type="button" class="btn small" data-copy="${id}">Copy</button>`}${set}</div><div class="testplan">${testPlanBody(text, p.testPlanSent, itemOf(r, p)?.group.tests)}${revise}</div>`;
-}
 
 
 
@@ -1099,33 +889,7 @@ function waiting(r: RequestState, pushes: string[]): string | undefined {
   return pushes.find((id) => !r.pushes[id].rev && r.pushes[id].declined === undefined && r.needsUser.some((n) => n.key === `approve-push:${id}`));
 }
 
-// What goes to try on top of the stack for a group that needs CI evidence: you see it before approving that push.
-function debugCommitsHtml(r: RequestState, i: ItemView): Html | null {
-  const report = i.state === "waiting for a try repro" ? (i.lastReport?.report as { commits?: string[]; profileGap?: string } | undefined) : undefined;
-  const commits = report?.commits;
-  if (!commits?.length) {
-    return null;
-  }
-  // A push of their own planned since its author asked (plan:debug:…, its pushes debug-…).
-  const since = i.lastReport ? r.jobs[i.lastReport.job]?.endedAt : undefined;
-  const own = jobsOf(r).all.findLast((j) => j.purpose && /^plan:debug:[0-9a-f]+$/.test(j.purpose.key) && j.purpose.items?.includes(i.id) && (since === undefined || j.startedAt >= since));
-  const ownPushes = own ? Object.keys(r.pushes).filter((id) => id.startsWith(`debug-${own.purpose!.key.slice("plan:debug:".length)}-`)) : [];
-  const where = own
-    ? html`go to try in a push of their own${ownPushes.length ? html` (${ownPushes.join(", ")})` : " being planned"}.`
-    : html`go to try on top of the stack's next push.`;
-  const list = commits.map((c) => c.slice(0, 12)).join(", ");
-  return html`<p class="sub">Its DEBUG ${commits.length === 1 ? "commit" : "commits"} (${list}) ${where} <a href="/requests/${encodeURIComponent(r.id)}/items/${encodeURIComponent(i.id)}/debug" target="_blank">View ↗</a></p>${
-    report?.profileGap ? html`<div class="note"><b>Why the profiles weren't enough:</b> ${md(report.profileGap, i.group.tests, itemFileLink(r.id, i.id))}</div>` : null
-  }`;
-}
 
-function investigationHtml(i: ItemView): Html | null {
-  const inv = i.investigation;
-  if (!inv?.cause) {
-    return null;
-  }
-  return html`<div class="why cause"><span>Cause:</span>${md(inv.cause, i.group.tests)}</div>`;
-}
 
 const ASK_EVIDENCE =
   "Before this goes further, show how you know. In the notes folder your prompt names (artifacts/ in your worktree if it names none), write evidence.md: what shows the cause (profiles, logs, local runs, or only reading the code), and why the fix belongs where it is. Write reproduction.md: how you reproduced the failure before your fix, locally (or, for a platform you don't have, in the factory's un-skip try push: never push to try yourself), and how often it failed without and with the fix; save a patch that widens the race as reproduction.diff. If you never reproduced it, do it now; if you can't, report the state \"not reproduced\". Don't change the fix unless reproducing it shows it is wrong.";
@@ -1134,27 +898,17 @@ function askEvidence(r: RequestState, i: ItemView): Html {
   return html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request: r.id, item: i.id }], requestUrl(r.id))}<input type="hidden" name="text" value="${ASK_EVIDENCE}"><button class="btn small" title="Resumes its author with: ${ASK_EVIDENCE}">Ask its author</button></form>`;
 }
 
-// The agents of a group, newest first, with what runs or failed, its builds (their mach profiles) and its patch's
-// moz-phab runs (their profiles); the other scripts that went fine aren't worth a line.
-function itemJobs(r: RequestState, i: ItemView, ctx: RenderContext): Html | null {
-  const jobs = i.jobs
-    .map((j) => r.jobs[j])
-    .filter((j) => j.kind === "agent" || j.endedAt === undefined || j.exitCode !== 0 || j.machProfiles || j.purpose?.what === "mozphab")
-    .reverse();
-  return groupJobs(r, i, jobs, ctx);
-}
+
 
 // The request's own jobs (route-request, plan-try-pushes, phab polls…), newest first; what runs is said on its heading,
 // a label each with how many run, so the page doesn't shift as they start and end. A try push's jobs (push, watch) are
 // on its row, an answer to you above the box you typed in.
 function requestJobs(r: RequestState, ctx: RenderContext): Html | null {
-  const jobs = jobsOf(r).all
-    .filter((j) => j.item === undefined && (j.endedAt !== undefined || !(j.name === "recover" || (j.purpose?.push !== undefined && j.purpose.push in r.pushes))))
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const jobs = requestJobsOf(r);
   const running = new Map<string, number>();
   for (const j of jobs.filter((j) => j.endedAt === undefined)) running.set(jobLabel(j.name), (running.get(jobLabel(j.name)) ?? 0) + 1);
   const now = running.size ? html`<span class="sub working">${[...running].map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join(", ")}</span>` : null;
-  return jobs.length ? html`<details class="fold" data-fold="jobs"><summary class="sec-head">${sectionHead("Tasks", jobs.length, costOf(r, jobs, ctx), now)}</summary>${foldContent(r, ctx, "jobs", () => html`<div class="jobs">${jobs.map((j) => jobLine(r, j, ctx))}</div>`)}</details>` : null;
+  return jobs.length ? html`<details class="fold" data-fold="jobs"><summary class="sec-head">${sectionHead("Tasks", jobs.length, costOf(r, jobs, ctx), now)}</summary>${foldContent(r, ctx, "jobs", () => requestJobsHtml(r.id, bodiesOf(r, ctx).jobs, bodyEnvOf(r, ctx)))}</details>` : null;
 }
 
 // A bug draft's description, its markdown to copy: to paste in the form when it's too long for the form's URL. Its id
@@ -1189,12 +943,6 @@ function revisions(r: RequestState, patch: string): Html | null {
     : null;
 }
 
-function depLine(r: RequestState, d: PatchView["deps"][number]): Html {
-  const needed = r.patches[d.needs];
-  const label = needed ? `“${patchTitle(needed)}”${needed.revision ? ` (D${needed.revision})` : ""}` : d.needs;
-  const met = needed === undefined ? landedOutside(r, d.needs) : isLanded(r, needed);
-  return html`<div class="dep${met ? " met" : ""}">${d.kind === "hard" ? "⛔ hard" : "🔗 soft"}: needs ${label} (${d.reason})</div>`;
-}
 
 
 // On the row's first line, shown on hover: its review effort (why, in its title), its size, and its Close.
@@ -1227,816 +975,38 @@ function rowMenu(r: RequestState, p: PatchView | undefined, item: ItemView | und
   return items.length ? html`<details class="menu"><summary class="btn small" title="More">⋯</summary><div class="menu-items">${items}</div></details>` : null;
 }
 
-// What changed since the version you approved, for the version it is now (the planner's approved-interdiff).
-function sinceApprovedBox(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
-  if (!p.approved) return null;
-  const job = jobsOf(r).patch(p.id).findLast((j) => j.purpose?.what === "approved-interdiff" && j.purpose.sha === p.sha && j.purpose.approved === p.approved!.sha && j.exitCode === 0);
-  const text = job && ctx.readData?.(`jobs/${job.job}/out.log`);
-  if (!text) return null;
-  const d = (JSON.parse(text) as { diff: string }).diff;
-  return d.trim() ? html`<h4 class="part" title="Against ${p.approved.sha.slice(0, 12)}, the version you approved on ${p.approved.t.slice(0, 16).replace("T", " ")}">Interdiff since you approved it</h4>${diff(d, `approved-interdiff-${p.id}`)}` : null;
-}
-
-// Interdiff, the comments still to answer, and the drafted replies to post.
-function reviewBox(r: RequestState, p: PatchView, interdiff: string | undefined): Html | null {
-  const comments = p.review?.comments ?? [];
-  const drafts = new Map(p.replyDrafts.map((d) => [d.commentId, d.text]));
-  // Thanks, apologies too, said so: the classifier may have got one wrong.
-  const shown = comments.filter((c) => c.author !== p.review?.author && (!c.done || drafts.has(c.id)) && !isAnswered(p, c));
-  // An empty interdiff (from before they stopped being recorded): nothing changed.
-  // One Phabricator has (resubmitted since): nothing left to look at.
-  const changed = p.interdiffFile !== undefined && interdiff?.trim() !== "" && p.review?.diff?.commit !== p.sha;
-  if (!changed && !shown.length) {
-    return null;
-  }
-  const revision = p.review?.revision ?? p.revision;
-  // Where each comment's answer stands: its draft reply is the answer; without one, the code is (its run's summary,
-  // about all the comments it was given, on hover).
-  const answer = (id: number): Html | null => {
-    const job = jobsOf(r).patch(p.id).findLast((j) => j.purpose?.comments?.includes(id));
-    if (!job) return comments.find((c) => c.id === id)?.kind === "none" ? null : html`<div class="answer sub">not answered yet</div>`;
-    if (job.endedAt === undefined) return html`<div class="answer"><span class="working">being answered by its author</span></div>`;
-    if (drafts.has(id)) return null;
-    // Why it failed is on its ⚑ and its run, below: not repeated under each comment.
-    if (job.exitCode !== 0) return html`<div class="answer sub">not answered: its author's run failed</div>`;
-    const said = job.said ?? job.outcome ?? "";
-    // Where that code is: on Phabricator (a diff since), in the interdiff above, still to reach the stack, or missing
-    // from it (the stack's patch is Phabricator's: an answer lost on its way).
-    const diff = p.review?.diff;
-    if (diff && Date.parse(diff.created) > Date.parse(job.endedAt)) return html`<div class="answer sub" title="${said}">handled in the code, on Phabricator</div>`;
-    if (changed) return html`<div class="answer sub" title="${said}">handled in the code, no reply</div>`;
-    if (itemOf(r, p)?.state === "waiting for review") return html`<div class="answer warn" title="${said}">handled in the code, its author said, but the stack's patch is the one on Phabricator: its answer isn't in the stack</div>`;
-    return html`<div class="answer sub" title="${said}">handled in the code, not in the stack yet</div>`;
-  };
-  // Each comment a thread under one bar: the comment, its author's answer, the reply to post.
-  return html`${!changed ? null : html`<h4 class="part">Interdiff</h4>${interdiff === undefined ? html`<div class="sub">${p.interdiffFile} can't be read</div>` : diff(interdiff, `interdiff-${p.id}`)}`}${
-    shown.length ? html`<h4 class="part">Review comments</h4>` : null
-  }${(() => {
-    // Inline comments made with a top-level comment (one submit) go under it, by file, as on Phabricator's timeline;
-    // those of a submit without one under a head saying who and what they did.
-    const parentOf = (c: InlineComment) => (c.file && c.group ? shown.find((x) => !x.file && x.group === c.group && x.author === c.author) : undefined);
-    const nested = (inlines: InlineComment[]) => {
-      // By path as Phabricator orders them (ExtensionChild.sys.mjs before child/).
-      const files = [...new Set(inlines.map((x) => x.file!))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      return html`<div class="nested">${files.map((f) => html`<div class="nested-file mono">${f}</div>${inlines.filter((x) => x.file === f).map((x) => thread(x, true))}`)}</div>`;
-    };
-    const drawn = new Set<number>();
-    return shown.map((c) => {
-      if (drawn.has(c.id) || parentOf(c)) return null;
-      if (!c.file) {
-        const inlines = shown.filter((x) => parentOf(x) === c);
-        return thread(c, false, inlines.length ? nested(inlines) : null);
-      }
-      if (!c.group) return thread(c);
-      const inlines = shown.filter((x) => x.file && x.group === c.group && x.author === c.author && !parentOf(x));
-      for (const x of inlines) drawn.add(x.id);
-      return html`<div class="thread"><div class="comment"><b>${c.author}</b>${did(c)}</div>${nested(inlines)}</div>`;
-    });
-  })()}`;
-
-  // What its submit did to the revision, as Phabricator's timeline says it.
-  function did(c: InlineComment): Html | null {
-    return c.submit ? html` <span class="sub">${c.submit === "accept" ? "accepted it" : "requested changes"}</span>` : null;
-  }
-
-  // The comment, its author's answer, the reply to post, then the inline comments of its submit (under its bar).
-  // Nested: one of those, under its file.
-  function thread(c: InlineComment, nested = false, inlines: Html | null = null): Html {
-    const draft = drafts.get(c.id);
-    const open = revision ? html`<a class="btn small" href="${phabUrl(revision, c.id)}" target="_blank" rel="noopener" title="D${revision}#inline-${c.id}">Open comment ↗</a>` : null;
-    const { frontmatter: fm, text } = frontmatter(c.text);
-    const answers = c.replyTo === undefined ? undefined : comments.find((x) => x.id === c.replyTo);
-    const where = nested
-      ? html`${c.line ? html`<span class="sub mono">${commentLines(c)}</span>` : null}${answers ? html`<span class="sub">reply to ${answers.author}</span>` : null}`
-      : html`<b>${c.author}</b>${c.file ? null : did(c)}${c.file ? html` <span class="sub mono">${c.file}${c.line ? `:${commentLines(c)}` : ""}</span>` : null}${answers ? html` <span class="sub">reply to ${answers.author}</span>` : null}`;
-    // Without a reply to copy (handled in the code), the comment's own header has the link: marking it done is there.
-    return html`<div class="thread${nested ? " in" : ""}" data-comment="${c.id}"><div class="comment">${where}${fm ? badges(fm) : null}${c.kind ? html` <span class="sub">(${c.kind === "none" ? "nothing to answer" : c.kind})</span>` : null}${draft === undefined ? html` ${open}` : null}${remarkup(text)}${
-      c.suggestion ? html`<pre class="diff">${c.suggestion}</pre>` : null
-    }</div>${c.author === p.review?.author ? null : answer(c.id)}${
-      draft !== undefined
-        ? html`<div class="draftreply"><div class="parthead"><b>Draft reply</b>${copyButton(`reply-${p.id}-${c.id}`, "Copy reply", true, REPLY_PREFIX)}${open}</div><textarea rows="${replyRows(draft)}" id="reply-${p.id}-${c.id}">${draft}</textarea></div>`
-        : null
-    }${inlines}</div>`;
-  }
-}
-
-// reviewhelper-bot's severity and category, as Phabricator's badges.
-function badges(fm: Frontmatter): Html {
-  return html` <span class="badge ${fm.severity}">${fm.severity}</span>${fm.category ? html`<span class="badge category">${raw(CATEGORY_ICONS[fm.category])}${capitalized(fm.category)}</span>` : null}`;
-}
-
-// Font Awesome's icons for reviewhelper-bot's categories, drawn small in the badge's color.
-const CATEGORY_ICONS: Record<string, string> = Object.fromEntries(
-  Object.entries({
-    security: '<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
-    correctness: '<ellipse cx="8" cy="9.5" rx="3.5" ry="4.5"/><circle cx="8" cy="4" r="2"/><path d="M2 6l2.5 1.5M14 6l-2.5 1.5M1.5 10h3M14.5 10h-3M2 14l2.5-1.5M14 14l-2.5-1.5" stroke="currentColor" stroke-width="1.3"/>',
-    performance: '<path d="M9.5 1L3 9h4l-1 6 6.5-8h-4z"/>',
-    maintainability: '<path d="M14.5 4.2l-2.3 2.3-2.4-.4-.4-2.4 2.3-2.3a4 4 0 0 0-5 5L1.5 11.6a1.4 1.4 0 0 0 2 2l5.2-5.2a4 4 0 0 0 5.8-4.2z"/>',
-    style: '<path d="M14.5 1.5c-1 0-6.5 5-8 7l1 1c2-1.5 7-7 7-8zM5.5 9.5c-2 0-2.5 1.5-2.5 2.5S2 14 1.5 14.5c2.5.5 5.5 0 5-3.5z"/>',
-    scope: '<circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.3"/>',
-  }).map(([k, v]) => [k, `<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">${v}</svg>`]),
-);
-
-// Tall enough to read it whole, wrapped at about 110 characters, up to 8 lines.
-// What a reply the factory drafted says it is, on Phabricator (isAnswered reads past it).
-const REPLY_PREFIX = "[Claude's reply]\n";
-
-function replyRows(text: string): number {
-  return Math.min(8, text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 110)), 0));
-}
-
-// The lines a diff adds and removes (not those that changed only with the base).
-function lineCounts(lines: string[]): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of lines) {
-    if (/^(\+\+\+|---) /.test(line)) continue;
-    if (line[0] === "+") added++;
-    else if (line[0] === "-") removed++;
-  }
-  return { added, removed };
-}
-
-// Each file a diff changes, with its lines added and removed (not those that changed only with the base), then their total.
-function diffStat(lines: string[]): Html {
-  const files: { name: string; added: number; removed: number }[] = [];
-  for (const line of lines) {
-    const file = /^diff --git a\/.* b\/(.*)$/.exec(line);
-    if (file) files.push({ name: file[1], added: 0, removed: 0 });
-    else if (files.length && /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)) files.at(-1)![line[0] === "+" ? "added" : "removed"]++;
-  }
-  const row = (name: string, added: number, removed: number) => html`<td>${name}</td><td class="a">${added ? `+${added}` : null}</td><td class="r">${removed ? `−${removed}` : null}</td>`;
-  const sum = (k: "added" | "removed") => files.reduce((n, f) => n + f[k], 0);
-  // Under several files, their total.
-  return html`<table class="diffstat">${files.map((f) => html`<tr>${row(f.name, f.added, f.removed)}</tr>`)}${files.length > 1 ? html`<tr class="total">${row(`${files.length} files changed`, sum("added"), sum("removed"))}</tr>` : null}</table>`;
-}
-
-// Past CLIP_LINES lines, with a fold key (unique in its request): its start, faded out, then a button that shows it
-// all, so what comes after a long one (replies to draft) stays a scroll away.
-const CLIP_LINES = 25;
-export function diff(text: string, fold?: string): Html {
-  const lines = text.split("\n");
-  const pre = html`<pre class="diff">${lines.map((line, i) => {
-    const nl = i === 0 ? "" : "\n";
-    // An interdiff's line that changed only with the base (stack.ts interdiff): pale, as on Phabricator.
-    if (/^~[+-]/.test(line)) {
-      return html`${nl}<span class="${line[1] === "+" ? "a" : "r"} rebase" title="Changed by the new base, not by the patch">${line.slice(1)}</span>`;
-    }
-    if (line.startsWith("@@")) {
-      return html`${nl}<span class="h">${line}</span>`;
-    }
-    if (line.startsWith("+")) {
-      return html`${nl}<span class="a">${line}</span>`;
-    }
-    if (line.startsWith("-")) {
-      return html`${nl}<span class="r">${line}</span>`;
-    }
-    return html`${nl}${line}`;
-  })}</pre>`;
-  if (fold === undefined || lines.length <= CLIP_LINES + 10) return pre;
-  return html`<div class="clip" data-fold="${fold}">${diffStat(lines)}${pre}<button type="button" class="btn small clip-toggle"><span class="more">Show all ${lines.length} lines</span><span class="less">Show less</span></button></div>`;
-}
 
 
-// The latest critical review's findings when no run of its author took them up (nits once it's submitted): yours to
-// take or leave, rather than gone unseen.
-function leftFindings(r: RequestState, p: PatchView, ctx: RenderContext): Html | null {
-  // Landed or abandoned: too late for them.
-  if (p.review?.status === "published" || p.review?.status === "abandoned") return null;
-  const review = jobsOf(r).patch(p.id).findLast((j) => j.name === "review-patch" && j.exitCode === 0);
-  if (!review || jobsOf(r).item(p.item).some((j) => j.purpose?.key.startsWith("author:") && j.startedAt > review.startedAt)) return null;
-  const text = ctx.readData?.(`requests/${r.id}/reports/${review.job}.json`);
-  const report = text === undefined ? undefined : (JSON.parse(text) as ReviewPatchReport);
-  if (report?.verdict !== "findings") return null;
-  const line = (f: ReviewPatchReport["findings"][number]) => `${f.severity}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : ""}: ${f.text}`;
-  const message = `A critical reviewer left these on your patch; address them by amending your commit, or say in one line why not:\n${report.findings.map((f) => `- ${line(f)}`).join("\n")}`;
-  const item = p.item ? r.items[p.item] : undefined;
-  const send = item && talkBox(r, item, ctx, p) ? html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "comment-fix", request: r.id, patch: p.id, text: message }], requestUrl(r.id))}<button class="btn small" title="Resumes its author's session with these findings; its patch then goes through lint and critical review again">Send to its author</button></form>` : null;
-  return html`<h4 class="part">Critical review (Opus): not sent to its author${send}</h4><ul class="findings">${report.findings.map(
-    (f) => html`<li><span class="sub">${f.severity}${f.file ? html` · <span class="mono">${f.file}${f.line ? `:${f.line}` : ""}</span>` : null}</span> ${f.text}</li>`,
-  )}</ul>`;
-}
 
-// Once Lando took the push: what it waits for, with its Treeherder link.
-function landoState(job: JobView, ctx: RenderContext, submitted: Html | string, before: Html | string): Html | string {
-  const url = ctx.landoUrl?.(job);
-  return url ? html`${submitted} · <a href="${url}" target="_blank" rel="noopener">Treeherder ↗</a>` : before;
-}
 
-// The patch in stack-viewer, where comments go back to its author.
+
+
+
 function viewLink(r: RequestState, p: PatchView, label = "review"): Html {
-  return html`<a href="/requests/${encodeURIComponent(r.id)}/patches/${encodeURIComponent(p.id)}/view" target="_blank" rel="noopener" title="Opens the patch in stack-viewer; your comments there go to its author">${label}</a>`;
-}
-
-// One row per try push: its purpose, tasks and, while it waits for you, Approve and Decline; then where it
-// stands. Opened, its whole purpose, its jobs laid out like Treeherder, its command and try_task_config, and the box
-// to say why not.
-function pushRowOf(r: RequestState, p: PushView, ctx: RenderContext): Html {
-  const tasks = `/api/requests/${encodeURIComponent(r.id)}/pushes/${encodeURIComponent(p.id)}/tasks`;
-  const waiting = isWaiting(r, p);
-  const job = jobsOf(r).push(p.id).findLast((j) => j.purpose?.what === "push");
-  return row({
-    anchor: html`id="push-${p.id}" data-push="${p.id}"${p.taskCount === undefined ? null : html` data-tasks="${tasks}"`}`,
-    fold: `push-${p.id}`,
-    cls: p.rev ? ({ ok: "ok", bad: "find", run: "run" } as const)[pushResultClass(p)] : waiting || (job && job.exitCode !== 0 && job.endedAt) ? "find" : p.declined === undefined ? "run" : "closed",
-    tip: p.rev
-      ? { ok: "Green on try", bad: "Failures on try", run: "Running on try" }[pushResultClass(p)]
-      : waiting
-        ? "Waiting for your approval"
-        : job && job.exitCode !== 0 && job.endedAt
-          ? "Not pushed: see its ⚑"
-          : p.declined === undefined
-            ? "Being pushed"
-            : "Declined or withdrawn",
-    // What it's for in a few words; its planner's full purpose in its title and body.
-    name: html`${pushName(r, p.id)}: ${p.title ?? p.purpose}`,
-    title: p.purpose,
-    end: html`${p.taskCount === undefined ? null : html`<span>${plural(p.taskCount, "task")}</span><a class="btn small" href="/requests/${encodeURIComponent(r.id)}/pushes/${encodeURIComponent(p.id)}/view" target="_blank" rel="noopener" title="The commits it carries, in stack-viewer">View stack ↗</a>`}${
-      p.rev ? html`<a class="mono" href="${pushUrl(p)}" target="_blank" rel="noopener">${p.rev.slice(0, 12)}</a>` : null
-    }${waiting ? html`${approvePushControls(r, [p], requestUrl(r.id))}${discardButton(r, p)}` : null}${
-      revisable(r, p) ? html`<button type="button" class="btn small" data-revise title="Tell the agent that planned it what to change">Revise…</button>` : null
-    }`,
-    state: html`${
-      p.rev
-        ? pushOutcome(r, p, ctx)
-        : p.declined !== undefined
-          ? p.withdrawn
-            ? html`withdrawn by the factory: ${p.declined}`
-            : p.replan
-              ? html`you asked for a revision: ${p.declined}`
-              : p.declined === DISCARDED
-                ? "you discarded it"
-                : html`you declined it: ${p.declined}`
-          : waiting
-            ? html`waiting for your approval${rebuildOf(p) > 1 ? html` · each job run ${rebuildOf(p)} times` : null}${p.title && p.purpose ? html`<div class="sub">${p.purpose}</div>` : null}`
-            : !job
-              ? submitHold(r, p, ctx) ?? "approved"
-              : job.endedAt === undefined
-                ? landoState(job, ctx, html`submitted, waiting for Lando to land it (${elapsed(job.startedAt, ctx)})`, html`approved, pushing for ${elapsed(job.startedAt, ctx)}`)
-                : job.exitCode === 0
-                  ? landoState(job, ctx, "submitted, waiting for Lando to land it", "pushed, waiting for its revision")
-                  : r.needsUser.some((n) => n.key === `failed:${job.job}`)
-                    ? "approved, not pushed: see its ⚑ above"
-                    : html`not pushed: ${pushError(job.error)}`
-    }`,
-    trust: revisedText(r, p),
-    warn: waiting ? dryRunWarnings(r, p) : null,
-    // While it waits for you, what it would run; once made, what came of it, its jobs and command folded under it.
-    // While it waits for you, what it would run is in sight once opened, without a fetch.
-    ...(waiting ? {} : { lazy: { r, ctx } }),
-    // Its goal, said while it waited for you, stays in sight once you've decided.
-    body: () => html`${!waiting && p.title && p.purpose ? html`<div class="purpose">${p.purpose}</div>` : null}${sinceSection(r, p, ctx)}${waiting ? null : pushAnalysis(r, p, ctx)}${
-      waiting ? pushJobs(p) : html`<details class="fold" data-fold="pushjobs-${p.id}"><summary>Its jobs, commits and command</summary>${pushJobs(p)}</details>`
-    }${revisable(r, p) ? reviseBox(r, p) : null}`,
-  });
-}
-
-// An approved push of a stack you copied the moz-phab submit command of: none is made from its worktree while moz-phab
-// may be rewriting its branch (next.ts, submitting), at most SUBMIT_HOLD_MS after you copied it.
-function submitHold(r: RequestState, p: PushView, ctx: RenderContext): string | undefined {
-  const stack = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run")?.purpose?.stack;
-  const st = stack === undefined ? undefined : r.stacks[stack];
-  if (!st?.submitCopied || !st.order.some((pid) => r.patches[pid]?.revision === undefined)) return undefined;
-  const until = Date.parse(st.submitCopied) + SUBMIT_HOLD_MS;
-  if (ctx.now >= until) return undefined;
-  const hm = (t: number) => new Date(t).toISOString().slice(11, 16);
-  return `approved, pushed at ${hm(until)} UTC at the latest: you copied the moz-phab submit command at ${hm(Date.parse(st.submitCopied))}, and until every patch has its revision moz-phab may still be rewriting the stack's branch`;
-}
-
-// How many times each of its jobs runs (mach try --rebuild): mach lowers it to 3 with --full.
-function rebuildOf(p: PushView): number {
-  const i = p.command?.indexOf("--rebuild") ?? -1;
-  const asked = i >= 0 ? Number(p.command![i + 1]) : 1;
-  return p.command?.includes("--full") ? Math.min(asked, 3) : asked;
-}
-
-// A push planned again after your comment: what you said, and what its planner answered (its revision run's answer).
-function revisedText(r: RequestState, p: PushView): Html | null {
-  if (!p.revises?.length) return null;
-  const said = p.revises.map((id) => r.pushes[id]?.declined).filter((x) => x !== undefined);
-  const job = jobsOf(r).all.findLast((j) => j.purpose?.what === "plan-pushes" && j.purpose.pushes?.join() === p.revises!.join());
-  const yours = p.revises.every((id) => !r.pushes[id]?.withdrawn);
-  return html`${yours ? "revised after you said" : "revised after"} <span class="said">“${said.join("”, “")}”</span>${job?.outcome ? html` · <b>its planner:</b> ${job.outcome}` : null}`;
-}
-
-// What it's judged by: what changed in the stack since its previous push (each changed patch's interdiff and what its
-// author said it fixes), and that push's regressions with the patch that claims to fix each.
-function sinceSection(r: RequestState, p: PushView, ctx: RenderContext): Html | null {
-  // A push planned before the planner knew of the changes still shows them while it waits for you. One its author asked
-  // for: its item's patches, compared with the latest push that had them (next.ts askedSince).
-  const asker = r.needsUser.find((n) => n.key === `approve-push:${p.id}`)?.item;
-  const stack = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run")?.purpose?.stack ?? (asker === undefined ? undefined : `asked:${asker}`);
-  const latest = stack === undefined ? undefined : r.pushChanges[stack];
-  const since = p.since ?? (isWaiting(r, p) && latest?.since !== p.id ? latest?.since : undefined);
-  if (since === undefined) {
-    return null;
-  }
-  const prev = r.pushes[since];
-  // Its own stack's (an asked push's: its item's), another stack's compared with the same push being another list.
-  const changes = latest?.since === since ? latest : Object.values(r.pushChanges).find((c) => c.since === since);
-  const title = (id: string) => (r.patches[id] ? patchTitle(r.patches[id]) : id);
-  // Those nothing fixes first: this push won't fix them; each with a box to tell the author of the patch that broke it.
-  const link = (id: string) => html`<a href="#patch-${id}">${title(id)}</a>`;
-  const statusOf = (g: Regression) => regressionStatus(r, g);
-  const tell = (g: Regression) => {
-    const item = g.causedBy ? r.patches[g.causedBy]?.item : undefined;
-    return item === undefined
-      ? null
-      : html`<form class="cmd inline-tell" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request: r.id, item }], requestUrl(r.id))}<textarea class="oneline" name="text" required rows="1">${`The stack's last try push still has this regression from your patch, and nothing since fixes it: ${g.failure} Fix it, or show it fails the same way on central.`}</textarea><button class="btn small">Tell its author</button></form>`;
-  };
-  // One central has too isn't the stack's, but in a burndown it's still the request's to fix: who fixes it.
-  const fixer = (g: Regression): Html => {
-    const item = g.fixedBy ? r.items[r.patches[g.fixedBy]?.item ?? ""] : [...g.failure.matchAll(/[\w.-]+\.(?:js|html|xhtml|py)\b/g)].map((m) => itemOfTest(r, m[0])).find((i) => i !== undefined);
-    if (!item) return html`no work item for it yet`;
-    return html`${g.fixedBy ? html`its fix: ${link(g.fixedBy)}, ` : null}<a href="#${itemAnchor(r, item)}">${stateText(r, item, ctx)}</a>`;
-  };
-  const regression = (g: Regression) => {
-    const central = statusOf(g) === "pre-existing";
-    return html`<li><div class="clamp1" data-expand title="Click to see all of it">${md(g.failure)}</div><div class="sub clamp1" data-expand title="Click to see all of it">${g.causedBy && !central ? html`broken by ${link(g.causedBy)} · ` : null}${g.fixedBy && !central ? html`fixed by ${link(g.fixedBy)}: ` : null}${g.how}</div>${central ? html`<div class="next">→ ${fixer(g)}</div>` : null}${statusOf(g) === "not fixed" ? tell(g) : null}</li>`;
-  };
-  const STATUSES: [string, string][] = [["not fixed", "not fixed yet"], ["fixed", "fixed since"], ["patch removed", "gone with the patch that caused it"], ["pre-existing", "not from the stack: central fails the same way"]];
-  // What it's meant to check, shown while you decide on it; once made, its own results say what it showed.
-  const regressions = p.regressions?.length && !p.rev
-    ? html`<h4 class="part">The regressions of ${pushName(r, since)}</h4>${STATUSES.map(([st, label]) => {
-        const these = p.regressions!.filter((g) => statusOf(g) === st);
-        return these.length ? html`<h5 class="verdict">${label} <span class="count">${these.length}</span>${st === "not fixed" ? html`: this push won't fix them` : null}</h5><ul class="regressions">${these.map(regression)}</ul>` : null;
-      })}`
-    : null;
-  const changed = changes?.changes.filter((c) => c.status !== "same") ?? [];
-  const list = changes
-    ? html`<h4 class="part">Changed since ${pushName(r, since)}${prev?.rev ? html` (<a href="${pushUrl(prev)}" target="_blank" rel="noopener">${(prev.summary ?? prev.result ?? "").split(":")[0]}</a>)` : null}</h4>${
-        changed.length === 0 && changes.removed.length === 0
-          ? html`<div class="sub">Nothing: the same patches.</div>`
-          // New first, then changed, then gone: one list, one "more".
-          : html`<ul class="changes">${firstOf(5, [...changed.filter((c) => c.status === "new"), ...changed.filter((c) => c.status !== "new")].map((c) => {
-              // A changed patch's interdiff, a new one's diff.
-              const text = c.status === "new" ? (c.new ? ctx.commitDiff?.(c.new) : undefined) : c.interdiffFile ? ctx.readData?.(c.interdiffFile) : undefined;
-              const said = authorSaid(r, c.patch);
-              const head = html`<a href="#patch-${c.patch}">${title(c.patch)}</a>${said ? html`<div class="sub clamp1" title="${said}">${said}</div>` : null}`;
-              if (text === undefined) return html`<li><b>${c.status === "new" ? "new" : "changed"}</b>: ${head}</li>`;
-              // Its interdiff (its diff, for a new one) opens from its "changed", which says how much changed.
-              const { added, removed } = lineCounts(text.split("\n"));
-              return html`<li><details class="fold" data-fold="since-${p.id}-${c.patch}"><summary><b>${c.status === "new" ? "new" : "changed"}</b> <span class="diffcount" title="${c.status === "new" ? "Its diff" : "Its interdiff"}"><span class="a">+${added}</span> <span class="r">−${removed}</span></span>: ${head}</summary>${diff(text, `since-${p.id}-${c.patch}-diff`)}</details></li>`;
-            }).concat(changes.removed.map((x) => html`<li><b>gone</b>: ${x.title}</li>`)), `since-changed-${p.id}`)}</ul>`
-      }`
-    : null;
-  return html`${regressions}${list}`;
+  return patchViewLink(r.id, p.id, label);
 }
 
 
 
-// A list's first two items, the rest folded under "+n more".
-function firstTwo(fold: string, items: Html[]): Html {
-  return firstOf(2, items, fold);
+
+
+
+
+
+function pushExtrasOf(r: RequestState, p: PushView, ctx: RenderContext): PushExtras {
+  return scoped(r, `push extras ${p.id}`, () => pushExtras(r, pushesOf(r, ctx)[p.id], ctx, pushIndexes(r)));
 }
 
-// What the latest run of a patch's author said it did.
-function authorSaid(r: RequestState, patch: string): string | undefined {
-  const item = r.patches[patch]?.item;
-  return item === undefined ? undefined : (r.items[item]?.lastReport?.report as { summary?: string } | undefined)?.summary;
+
+function pushRowsOf(r: RequestState, ctx: RenderContext): Record<string, PushRowModel> {
+  return scoped(r, "push rows", () => buildPushRows(r, ctx, pushIndexes(r)));
 }
 
-// Planned, and its approval is still asked.
-function isWaiting(r: RequestState, p: PushView): boolean {
-  return !p.rev && p.declined === undefined && r.needsUser.some((n) => n.key === `approve-push:${p.id}`);
+// What its rows show once opened, from the request's model.
+function pushesOf(r: RequestState, ctx: RenderContext): Record<string, PushBody> {
+  return scoped(r, "pushes", () => buildPushes(r, ctx, pushIndexes(r)));
+}
+function pushIndexes(r: RequestState): Indexes {
+  return scoped(r, "push indexes", () => new Indexes(r));
 }
 
-// The dry run's warnings, which its approval ⚑ carries after "N tasks · purpose" (see handlers.ts, "dry-run").
-function dryRunWarnings(r: RequestState, p: PushView): Html | null {
-  let rest = r.needsUser.find((n) => n.key === `approve-push:${p.id}`)!.detail;
-  for (const known of [`${p.taskCount} tasks`, p.purpose]) {
-    if (rest === known) {
-      return null;
-    }
-    if (!rest.startsWith(`${known} · `)) {
-      // Not written by the dry run: nothing to tell apart.
-      return known === p.purpose ? html`⚠ ${rest}` : null;
-    }
-    rest = rest.slice(known.length + 3);
-  }
-  return html`⚠ ${rest}`;
-}
-
-function pushJobs(p: PushView): Html {
-  return p.taskCount === undefined ? html`<pre class="mono command">${p.command.join(" ")}</pre>` : html`<div class="ptasks">Loading…</div>`;
-}
-
-// The authors its failures were sent to (those in tests their patches change or fix).
-function routedTo(r: RequestState, p: PushView): ItemView[] {
-  let byPush = indexes(r).routed;
-  if (!byPush) {
-    byPush = indexes(r).routed = new Map();
-    for (const j of jobsOf(r).all) {
-      const m = j.purpose?.reason === "try" && j.item !== undefined ? /:try:([^:]+)(:final)?$/.exec(j.purpose.key) : null;
-      if (m) byPush.set(m[1], (byPush.get(m[1]) ?? new Set()).add(j.item!));
-    }
-  }
-  return [...(byPush.get(p.id) ?? [])].flatMap((id) => (r.items[id] ? [r.items[id]] : []));
-}
-
-// A push an author asked for (…-ask-<hash of the run that asked>): its results go back to that author, whose answer
-// says what came of them: the run resumed with them (author:<item>:asked:<that run>), not a later push's.
-function askedBy(r: RequestState, p: PushView): { item: ItemView; job?: JobView } | undefined {
-  const m = /^(.*)-ask-([0-9a-f]{4})(-\d+)?(-v\d+)?$/.exec(p.id);
-  const item = m ? Object.values(r.items).find((i) => i.id.replace(/^i-/, "").slice(0, 24) === m[1]) : undefined;
-  if (!m || !item) return undefined;
-  return { item, job: jobsOf(r).item(item.id).findLast((j) => j.purpose?.reason === "asked push" && shortHash([j.purpose.key.split(":asked:")[1] ?? ""]).startsWith(m[2])) };
-}
-
-// One line: how many jobs failed, and what the factory made of them.
-function pushOutcome(r: RequestState, p: PushView, ctx: RenderContext): Html {
-  const status = pushStatus(p);
-  // "32 jobs, 5 failed (3 retried): <every job>…" → its count; the jobs are under it.
-  const count = status.split(":")[0];
-  // Once finished, a push of a stack says what it showed of its fixes.
-  const commits = stackPushCommits(r, p, ctx);
-  if (!(commits && p.result) && p.result !== "failures" && !p.progress?.failures) return html`${status}`;
-  const d = pushDecisions(r, p, ctx);
-  const o = commits && p.result ? stackOutcome(r, p, commits) : undefined;
-  const fixes = [...(o?.held.length ? [`${plural(o.held.length, "fix", "fixes")} held`] : []), ...(o?.failed.length ? [`${plural(o.failed.length, "fix", "fixes")} failed`] : [])];
-  const counts = BUCKETS.flatMap(([b, title]) => {
-    const n = d.tests.filter((t) => t.decision.bucket === b).length;
-    return n ? [`${n} ${title.toLowerCase()}`] : [];
-  });
-  const asker = askedBy(r, p);
-  const answer = asker?.job?.outcome;
-  const said = asker ? (asker.job ? (asker.job.endedAt ? html`its author: ${answer ?? "done"}` : "its author is reading the results") : p.result === undefined ? "results go to its author" : null) : null;
-  const authors = asker ? [] : routedTo(r, p);
-  const sent = authors.length ? `sent to the author${authors.length > 1 ? "s" : ""} of ${authors.map((i) => groupLabel(r, i)).join(", ")}` : null;
-  return html`${count}${fixes.length ? html` · ${fixes.join(", ")}` : null}${counts.length ? html` · ${plural(d.tests.length, "test")}: ${counts.join(", ")}` : null}${sent ? html` · ${sent}` : null}${said ? html` · ${said}` : null}`;
-}
-
-// A burndown's own: of a push of no patch that ran other folders too (one given for several requests), only its
-// folder's tests. A push of its stack's patches keeps them all: a patch may break a test elsewhere.
-function ownFolder(r: RequestState, p: PushView): string | undefined {
-  return r.kind === "burndown" && r.folder && !ofStack(r, p) ? r.folder.replace(/\/+$/, "") : undefined;
-}
-
-function ownFailing(r: RequestState, p: PushView): NonNullable<PushView["failing"]> {
-  const folder = ownFolder(r, p);
-  return (p.failing ?? []).filter((f) => folder === undefined || !f.test.includes("/") || f.test.startsWith(`${folder}/`));
-}
-
-// The same of what triage made of its failures (a job that failed as a whole stays: it names no test).
-function ownAnalysis(r: RequestState, p: PushView): NonNullable<PushView["analysis"]> {
-  const folder = ownFolder(r, p);
-  return (p.analysis ?? []).filter((c) => folder === undefined || !c.test?.includes("/") || c.test.startsWith(`${folder}/`) || c.verdict === "infra");
-}
-
-// A test with no work item here, or one you dropped, that another open request has one for: that request's.
-function leftTo(r: RequestState, test: string, item: ItemView | undefined, ctx: RenderContext): Html | null {
-  if (item && item.state !== "handed back") return null;
-  const other = ctx.testElsewhere?.(test, r.id);
-  return other ? html`left to <a href="${requestUrl(other.id)}">${requestName(other)}</a>` : null;
-}
-
-// A test's latest work item, not one merged into another (closed as left as-is): the one it was merged into.
-function itemOfTest(r: RequestState, test: string): ItemView | undefined {
-  let byTest = indexes(r).items;
-  if (!byTest) {
-    byTest = indexes(r).items = new Map();
-    for (const i of Object.values(r.items)) for (const k of new Set(i.group.tests.map(testKey))) byTest.set(k, [...(byTest.get(k) ?? []), i]);
-  }
-  const all = byTest.get(testKey(test)) ?? [];
-  return all.findLast((i) => i.state !== "left as-is") ?? all.at(-1);
-}
-
-// A push of a stack, by the commits it carried (its dry run's): each fix in it whose tests failed, each other test that
-// failed (with where its fix is, if it has one now), and each fix whose tests didn't fail.
-interface StackOutcome {
-  failed: { item: ItemView; pids: PatchId[]; tests: FailedTest[] }[];
-  others: FailedTest[];
-  held: { item: ItemView; pids: PatchId[] }[];
-}
-interface FailedTest {
-  test: string; // as shown: relative to the request's folder
-  path?: string; // as triage or the result table named it
-  configs: string[];
-  evidence?: string;
-  verdict?: string; // triage's, when it looked
-  patches: PatchId[]; // the patches triage blamed
-}
-
-// Every push row asks it of every patch, whose past shas run to hundreds: kept for the render.
-function carried(r: RequestState, commits: string[], pid: PatchId): boolean {
-  return scoped(r, `carried ${pid} ${commits.join()}`, () => {
-    const x = r.patches[pid];
-    const shas = [...(r.patchShas?.[pid] ?? []), ...(x.pastShas ?? []), x.sha];
-    return commits.some((c) => shas.some((sha) => sha.startsWith(c) || c.startsWith(sha)));
-  });
-}
-
-function stackOutcome(r: RequestState, p: PushView, commits: string[]): StackOutcome {
-  const patchOf = (ref: string) => r.patches[ref] ?? Object.values(r.patches).find((x) => [x.sha, ...(x.pastShas ?? [])].some((s) => s.startsWith(ref) || ref.startsWith(s)));
-  // Every test that failed, once: triage's cells (a test by its path or file name, configs as a job name or a list),
-  // then those it didn't look at. "fixed" isn't a failure.
-  const tests = new Map<string, FailedTest>();
-  const configsOf = (c: string | undefined) => (c ?? "").split(/[;,]\s*/).map((x) => x.trim().replace(/^test-/, "")).filter(Boolean);
-  for (const c of ownAnalysis(r, p)) {
-    if (c.verdict === "fixed") continue;
-    const name = c.test ? relativeTest(r, c.test).replace(/\s*\([^)]*\)/g, "").trim() : (c.taskId ?? "a job");
-    const t = tests.get(testKey(name)) ?? { test: name, path: c.test, configs: [], patches: [] };
-    if (name.length > t.test.length) t.test = name;
-    for (const x of configsOf(c.config)) if (!t.configs.includes(x)) t.configs.push(x);
-    // The most telling verdict: one blaming a patch over the others.
-    if (t.verdict === undefined || VERDICT_ORDER.indexOf(c.verdict) < VERDICT_ORDER.indexOf(t.verdict)) t.verdict = c.verdict;
-    t.evidence = c.evidence;
-    const pv = c.patch ? patchOf(c.patch) : undefined;
-    if (pv && !t.patches.includes(pv.id)) t.patches.push(pv.id);
-    tests.set(testKey(name), t);
-  }
-  for (const f of p.failing ?? []) {
-    if (tests.has(testKey(f.test))) continue;
-    tests.set(testKey(f.test), { test: relativeTest(r, f.test), path: f.test, configs: f.configs.map((c) => c.replace(/^test-/, "")), patches: [] });
-  }
-  const inPush = new Map<ItemId, PatchId[]>();
-  for (const x of Object.values(r.patches)) if (x.item && r.items[x.item] && carried(r, commits, x.id)) inPush.set(x.item, [...(inPush.get(x.item) ?? []), x.id]);
-  const failed = new Map<ItemId, FailedTest[]>();
-  const others: FailedTest[] = [];
-  for (const t of tests.values()) {
-    // Infra says nothing of a fix.
-    const blamed = t.patches.map((pid) => r.patches[pid].item).find((i) => i && inPush.has(i));
-    const own = t.verdict === "infra" ? undefined : [...inPush.keys()].find((i) => r.items[i].group.tests.some((x) => testKey(x) === testKey(t.test)));
-    const item = blamed ?? own;
-    if (item) failed.set(item, [...(failed.get(item) ?? []), t]);
-    else others.push(t);
-  }
-  return {
-    failed: [...failed].map(([item, ts]) => ({ item: r.items[item], pids: inPush.get(item)!, tests: ts })),
-    others,
-    held: [...inPush].filter(([item]) => !failed.has(item)).map(([item, pids]) => ({ item: r.items[item], pids })),
-  };
-}
-
-// The commits a push carried, when the server could read its dry run, for a push of a stack.
-function stackPushCommits(r: RequestState, p: PushView, ctx: RenderContext): string[] | undefined {
-  const dry = jobsOf(r).push(p.id).find((j) => j.purpose?.what === "dry-run");
-  if (dry?.purpose?.stack === undefined) return undefined;
-  const commits = ctx.pushCommits?.(r, p);
-  return commits?.length ? commits : undefined;
-}
-
-// Where a push stands, in a few words, for a line saying which push has a fix.
-function pushWhere(r: RequestState, q: PushView): string {
-  if (q.rev) return q.result === undefined ? "running" : q.result === "green" ? "green" : "with failures";
-  return isWaiting(r, q) ? "waiting for your approval" : "approved";
-}
-
-function pushAnalysis(r: RequestState, p: PushView, ctx: RenderContext): Html | null {
-  // Nothing shown before it's made.
-  if (!p.rev) return null;
-  const d = pushDecisions(r, p, ctx);
-  if (!d.tests.length && !d.held.length) return null;
-  const fixLink = (item: ItemView, pids: PatchId[]) => join(pids.map((pid) => html`<a href="#${itemAnchor(r, item)}">${patchTitle(r.patches[pid])}</a>`), " + ");
-  // As try.html counts them: the tests that made a job fail, in every run or in some; then those the harness reran in
-  // their job, where they passed (no job failed for them).
-  const rerun = d.tests.filter((t) => t.intermittent).length;
-  const failed = d.tests.filter((t) => !t.intermittent);
-  const some = failed.filter((t) => t.passed).length;
-  const tally = d.tests.length
-    ? html`<div class="sub tally">${plural(failed.length, "test")} failed${p.result === undefined ? " so far" : null}${some ? `: ${failed.length - some} in every run, ${some} in some` : null}${rerun ? `; ${rerun} more failed, then passed when rerun in their job` : null}</div>`
-    : null;
-  const held = d.held.length
-    ? html`<h5 class="verdict">Fixes that held, their tests didn't fail <span class="count">${plural(d.held.length, "fix", "fixes")}</span></h5><ul class="held">${firstOf(5, d.held.map(({ item, pids }) => html`<li class="clamp1">${item.group.tests.map((t) => basename(t)).join(", ")} · ${fixLink(item, pids)}</li>`), `held-${p.id}`)}</ul>`
-    : null;
-  const sections = BUCKETS.map(([bucket, title]) => {
-    const these = d.tests.filter((t) => t.decision.bucket === bucket);
-    if (!these.length) return null;
-    const groups = new Map<string, ShownTest[]>();
-    for (const t of these) groups.set(t.decision.key, [...(groups.get(t.decision.key) ?? []), t]);
-    // The largest first: what most of them came to.
-    // One table, a heading row for each decision.
-    return html`<h5 class="verdict">${title} <span class="count">${plural(these.length, "test")}</span></h5><table class="fails"><colgroup><col class="c-n"><col class="c-st"><col class="c-os"><col class="c-b"><col></colgroup><tbody>${[...groups.values()].sort((a, b) => b.length - a.length).map(
-      (ts) => html`<tr class="dhead"><td colspan="5">${ts.length > 1 ? `${ts.length} ` : null}${ts[0].decision.head}</td></tr>${ts.map(failRow)}`,
-    )}</tbody></table>`;
-  });
-  return html`<h4 class="part">What it showed</h4>${tally}${held}${sections}`;
-}
-
-// What the factory did with the tests that failed, in the order you'd check it: what it works on, what it ignored
-// and why, what nothing decided.
-type DecisionBucket = "worked" | "ignored" | "unclear";
-const BUCKETS: [DecisionBucket, string][] = [
-  ["worked", "Worked on"],
-  ["ignored", "Ignored"],
-  ["unclear", "Not decided"],
-];
-interface Decision {
-  bucket: DecisionBucket;
-  key: string; // tests with the same key were decided alike: one heading
-  head: Html;
-}
-interface ShownTest {
-  test: string; // as shown: relative to the request's folder, or a job's name
-  path?: string;
-  configs: string[];
-  jobs?: number;
-  passed?: number;
-  failures: string[];
-  intermittent: boolean;
-  evidence?: string; // triage's
-  decision: Decision;
-  why?: Html; // what its heading doesn't say: its work item's state, its author's reason for closing it
-}
-
-// One row, as try.html shows a test: its failed jobs, its status, where, its test and its first failure message.
-function failRow(t: ShownTest): Html {
-  const msg = t.failures[0];
-  const status = msg && /exceeded the timeout threshold/.test(msg) ? ["slow", "SLOW", "It ran past the timeout threshold: slow, not stuck"] : msg && /^Test timed out|TEST-TIMEOUT/i.test(msg) ? ["timeout", "TIMEOUT", "It timed out"] : ["fail", "FAIL", ""];
-  const parsed = t.configs.flatMap((c) => parseConfig(c) ?? []);
-  const os = OSES.map(([, os]) => os).filter((os) => parsed.some((x) => x.os === os));
-  const build = BUILDS.filter((b) => parsed.some((x) => x.build === b));
-  const n = t.jobs ?? t.configs.length;
-  const count = t.passed ? html`${n}<span class="of">/${n + t.passed}</span>` : html`${n}`;
-  const tip = [t.configs.map((c) => c.replace(/^test-/, "")).join(", "), t.evidence].filter(Boolean).join("\n");
-  return html`<tr${tip ? html` title="${tip}"` : null}>${n ? html`<td class="n${t.intermittent ? " int" : ""}" title="${t.passed ? `Failed in ${plural(n, "job")}, passed in ${t.passed}` : `Failed in ${plural(n, "job")}`}">${count}</td>` : html`<td class="n"></td>`}<td><span class="st ${status[0]}"${status[2] ? html` title="${status[2]}"` : null}>${status[1]}</span></td><td class="chips">${os.map((x) => html`<span class="fchip os-${x.toLowerCase()}">${x}</span>`)}</td><td class="chips">${build.map((x) => html`<span class="fchip b-${x}">${x}</span>`)}</td><td class="t"><div class="path">${t.path?.includes("/") && !/\.(toml|ini)$/.test(t.path) ? html`<a href="https://tests.firefox.dev/test.html?test=${encodeURIComponent(t.path)}" target="_blank" rel="noopener" title="Its failures on central, on tests.firefox.dev">${t.test}</a>` : t.test}${t.intermittent ? html` <span class="int" title="It passed when retried, everywhere it failed">passed on rerun</span>` : null}</div>${msg ? html`<div class="msg mono clamp1" data-expand title="Click to see all of it">${t.failures.join(" · ")}</div>` : null}${t.why ? html`<div class="why">→ ${t.why}</div>` : null}</td></tr>`;
-}
-
-function pushDecisions(r: RequestState, p: PushView, ctx: RenderContext): { tests: ShownTest[]; held: StackOutcome["held"] } {
-  const commits = stackPushCommits(r, p, ctx);
-  const outcome = commits ? stackOutcome(r, p, commits) : undefined;
-  const ownFix = new Map<string, { item: ItemView; pids: PatchId[] }>();
-  for (const f of outcome?.failed ?? []) for (const t of f.tests) ownFix.set(testKey(t.test), f);
-  const patchOf = (ref: string) => r.patches[ref] ?? Object.values(r.patches).find((x) => [x.sha, ...(x.pastShas ?? [])].some((s) => s.startsWith(ref) || ref.startsWith(s)));
-  const configsOf = (c: string | undefined) => (c ?? "").split(/[;,]\s*/).map((x) => x.trim()).filter(Boolean);
-  // A job that failed as a whole (infra) is named by its job: triage gives its manifest or task id as its "test".
-  const isTest = (t: string) => /\.(js|mjs|html|xhtml|xht|py|toml\b.*\[)/.test(t) && !/\.toml$/.test(t);
-  // Each test once: the read of its results, then triage's cells (the most telling verdict, the latest evidence).
-  const tests = new Map<string, Omit<ShownTest, "decision"> & { verdict?: string; pids: PatchId[] }>();
-  for (const f of ownFailing(r, p)) {
-    tests.set(testKey(f.test), { test: relativeTest(r, f.test), path: f.test, configs: f.configs, jobs: f.jobs, passed: f.passed, failures: f.failures ?? [], intermittent: f.intermittent === true, pids: [] });
-  }
-  for (const c of ownAnalysis(r, p)) {
-    const job = c.verdict === "infra" && !(c.test && isTest(c.test));
-    const name = job ? configsOf(c.config).map((x) => x.replace(/^test-/, "")).join(", ") || c.taskId || "a job" : c.test ? relativeTest(r, c.test).replace(/\s*\([^)]*\)/g, "").trim() : (c.taskId ?? "a job");
-    const key = job ? `job ${name}` : testKey(name);
-    const t = tests.get(key) ?? { test: name, path: c.test, configs: [], failures: [], intermittent: false, pids: [] };
-    if (!job) for (const x of configsOf(c.config)) if (!t.configs.some((y) => y.replace(/^test-/, "") === x.replace(/^test-/, ""))) t.configs.push(x);
-    if (t.verdict === undefined || VERDICT_ORDER.indexOf(c.verdict) < VERDICT_ORDER.indexOf(t.verdict)) t.verdict = c.verdict;
-    t.evidence = c.evidence;
-    const pv = c.patch ? patchOf(c.patch) : undefined;
-    if (pv && !t.pids.includes(pv.id)) t.pids.push(pv.id);
-    tests.set(key, t);
-  }
-  const asker = askedBy(r, p);
-  const routed = new Set(routedTo(r, p).map((i) => i.id));
-  const triaging = jobsOf(r).push(p.id).some((j) => j.purpose?.key.startsWith(`triage:${p.id}:`) && j.endedAt === undefined);
-  const folder = r.kind === "burndown" ? r.folder : undefined;
-  const item = (i: ItemView) => html`<a href="#${itemAnchor(r, i)}">${groupLabel(r, i)}</a>`;
-  // A work item of only this test is "its work item"; one of several, by its tests.
-  const itemOf = (i: ItemView) => html`<a href="#${itemAnchor(r, i)}">${i.group.tests.length === 1 ? "its work item" : `its work item, ${groupLabel(r, i)}`}</a>`;
-  const decide = (t: Omit<ShownTest, "decision"> & { verdict?: string; pids: PatchId[] }): (Decision & { why?: Html }) | undefined => {
-    if (t.verdict === "fixed") return undefined;
-    const fix = ownFix.get(testKey(t.test));
-    if (fix) return { bucket: "worked", key: `fix ${fix.item.id}`, head: html`its fix in this push failed: ${fixLink(r, fix.item, fix.pids)} · ${failedNext(r, p, ctx, fix.item, fix.pids)}` };
-    if (t.verdict === "broken by patch" && t.pids.length) return { bucket: "worked", key: `patch ${t.pids.join(" ")}`, head: html`blamed on ${join(t.pids.map((pid) => html`<a href="#patch-${pid}">${patchTitle(r.patches[pid])}</a>`), ", ")} · ${blamedNext(r, p, t.pids)}` };
-    const it = itemOfTest(r, t.path ?? t.test);
-    if (asker && it?.id === asker.item.id) return { bucket: "worked", key: "asker", head: html`results for ${item(asker.item)}, whose author asked for this push` };
-    const left = leftTo(r, t.path ?? t.test, it, ctx);
-    if (left) return { bucket: "ignored", key: `left ${left.value}`, head: html`${left}: it has a work item for it` };
-    if (it) {
-      const state = stateText(r, it, ctx);
-      const covering = it.coveredBy !== undefined ? r.patches[it.coveredBy] : undefined;
-      if (covering?.item && r.items[covering.item]) return { bucket: "worked", key: `covered ${covering.id}`, head: html`fixed by <a href="#${itemAnchor(r, r.items[covering.item])}">${patchTitle(covering)}</a>` };
-      const found = it.group.foundOn === p.id;
-      // Closed: by its author (their reason), or by you.
-      if (TERMINAL.includes(it.state)) {
-        return it.state === "left as-is"
-          ? { bucket: "ignored", key: `closed ${found}`, head: html`${found ? "a new work item for it, closed by its author" : "closed by the author of its work item"}`, why: html`${itemOf(it)}: ${it.detail ?? state}` }
-          : { bucket: "ignored", key: `closed ${it.state}`, head: html`${closedTip(r, it) ?? state}`, why: itemOf(it) };
-      }
-      if (found) return { bucket: "worked", key: `new ${t.verdict}`, head: html`a new work item for it${t.verdict === "still failing" ? ": central doesn't fail this way" : t.verdict === "pre-existing" ? ": central fails this way, and its folder is this request's" : null}`, why: html`${itemOf(it)}: ${state}` };
-      if (routed.has(it.id)) return { bucket: "worked", key: "routed", head: html`sent to the author of its work item`, why: html`${itemOf(it)}: ${state}` };
-      if (Object.values(r.patches).some((x) => x.item === it.id && !outOfLatestFix(r, x))) return { bucket: "worked", key: "fixed since", head: html`a fix made since`, why: laterLine(r, p, ctx, it, itemOf(it)) };
-      return { bucket: "worked", key: "item", head: html`its work item has it`, why: html`${itemOf(it)}: ${state}` };
-    }
-    if (t.verdict === "infra") return { bucket: "ignored", key: "infra", head: html`infra: the job failed, not a test; a retrigger is a push, ask for it` };
-    // What central fails too is the request's to fix only in its burndown folder, or when its config says so.
-    const outside = folder !== undefined && t.path?.includes("/") === true && !t.path.startsWith(`${folder}/`);
-    if (t.verdict === "pre-existing" && (outside || (!folder && r.config.fixCentralFailures !== true))) {
-      return { bucket: "ignored", key: "central", head: html`${ofStack(r, p) ? "not from the stack: " : ""}central fails the same way${outside ? html`, outside ${folder}` : null}: not this request's to fix` };
-    }
-    if (t.intermittent && !folder) return { bucket: "ignored", key: "intermittent", head: html`passed on rerun: an intermittent failure, not this request's to fix` };
-    if (t.verdict === undefined) return { bucket: "unclear", key: "untriaged", head: triaging ? html`<span class="working">its triage is reading it</span>` : html`not triaged` };
-    return { bucket: "unclear", key: "none", head: html`no work item for it yet` };
-  };
-  const shown: ShownTest[] = [];
-  for (const t of tests.values()) {
-    const d = decide(t);
-    if (d) shown.push({ ...t, decision: { bucket: d.bucket, key: d.key, head: d.head }, ...(d.why ? { why: d.why } : {}) });
-  }
-  return { tests: shown, held: p.result === undefined ? [] : (outcome?.held ?? []) };
-}
-
-function fixLink(r: RequestState, item: ItemView, pids: PatchId[]): Html {
-  return join(pids.map((pid) => html`<a href="#${itemAnchor(r, item)}">${patchTitle(r.patches[pid])}</a>`), " + ");
-}
-
-// The pushes made or planned after this one that carry a patch of the item: what checks its fix now.
-function laterLine(r: RequestState, p: PushView, ctx: RenderContext, item: ItemView, what: Html | string): Html {
-  const pids = Object.values(r.patches).filter((x) => x.item === item.id).map((x) => x.id);
-  const ids = Object.keys(r.pushes);
-  const qs = ids.slice(ids.indexOf(p.id) + 1).map((id) => r.pushes[id]).filter((q) => q.declined === undefined && pids.some((pid) => { const c = ctx.pushCommits?.(r, q); return c !== undefined && carried(r, c, pid); }));
-  return qs.length
-    ? html`${what}, in ${join(qs.map((q) => html`<a href="#push-${q.id}">${pushName(r, q.id)}</a> (${pushWhere(r, q)})`), ", ")}`
-    : html`${what}, in no try push yet: <a href="#${itemAnchor(r, item)}">${stateText(r, item, ctx)}</a>`;
-}
-
-// A fix in it whose tests failed: what its author made of it, and the version that came of it.
-function failedNext(r: RequestState, p: PushView, ctx: RenderContext, item: ItemView, pids: PatchId[]): Html {
-  const t = pids.map((pid) => r.tryNeeded?.[pid]).find((x) => x !== undefined && !x.verified);
-  const changed = t && Date.parse(t.at) > Date.parse(jobsOf(r).push(p.id).find((j) => j.purpose?.what === "push")?.startedAt ?? "");
-  const answer = authorAnswer(r, p, item);
-  return changed ? html`${answer ? html`${answer} · ` : null}${laterLine(r, p, ctx, item, "its new version")}` : (answer ?? html`<a href="#${itemAnchor(r, item)}">${stateText(r, item, ctx)}</a>`);
-}
-
-// What the author of a fix the push carried answered about its failures, or why it wasn't asked.
-function authorAnswer(r: RequestState, p: PushView, item: ItemView): Html | null {
-  if (r.followUps?.includes(`${p.id} ${item.id}`)) return html`left as a follow-up by you: it doesn't hold its patch back`;
-  const job = tryRunOf(r, p.id, item.id);
-  if (!job) return null;
-  if (job.endedAt === undefined) return html`<span class="working">its author is looking at it</span>`;
-  return html`its author: ${job.said ?? job.outcome ?? job.error ?? "no answer"}`;
-}
-
-// An item's author's latest run about a push's failures ("author:<item>:try:<push>[:…]").
-function tryRunOf(r: RequestState, push: string, item: ItemId): JobView | undefined {
-  let runs = indexes(r).tryRuns;
-  if (!runs) {
-    runs = indexes(r).tryRuns = new Map();
-    for (const j of jobsOf(r).all) {
-      const at = j.purpose?.reason === "try" && j.item !== undefined ? j.purpose.key.indexOf(":try:") : -1;
-      if (at >= 0) runs.set(`${j.purpose!.key.slice(at + 5).split(":")[0]} ${j.item}`, j);
-    }
-  }
-  return runs.get(`${push} ${item}`);
-}
-
-// A failure triage pinned on a patch: its author's run for this push, or why there's none.
-function blamedNext(r: RequestState, p: PushView, pids: PatchId[]): Html {
-  return join(
-    pids.map((pid) => {
-      const item = r.patches[pid]?.item;
-      const job = item && tryRunOf(r, p.id, item);
-      const t = r.tryNeeded?.[pid];
-      if (item && r.followUps?.includes(`${p.id} ${item}`)) return html`left as a follow-up by you: it doesn't hold its patch back`;
-      // Not worth a fix now (a test too slow in chaos mode…): it neither goes to its author nor holds its patch back.
-      const followUp = html` <form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "follow-up", request: r.id, push: p.id, patch: pid }], requestUrl(r.id))}<button class="btn small" title="It doesn't go to its author and doesn't keep its patch from landing">Leave as a follow-up</button></form>`;
-      if (!job) return html`not sent to its author: ${t && !t.verified ? "its newer fix wasn't in this push, and goes to try in a push of its own" : "they changed the patch since this push, and its next push tells"}${followUp}`;
-      if (job.endedAt === undefined) return html`<span class="working">its author is looking at it</span>`;
-      return html`its author: ${job.said ?? job.outcome ?? job.error ?? "no answer"}${followUp}`;
-    }),
-    " · ",
-  );
-}
-
-// A push of a stack's patches: on one of none (the un-skip one, the folder's test-verify), a failure central has too is
-// just a failure.
-function ofStack(r: RequestState, p: PushView): boolean {
-  return jobsOf(r).push(p.id).some((j) => j.purpose?.what === "dry-run" && j.purpose.stack !== undefined);
-}
-
-// Where an item's row is: its patch's, its fix's, or its own.
-function itemAnchor(r: RequestState, item: ItemView): string {
-  const ps = Object.values(r.patches).filter((p) => p.item === item.id);
-  return ps.length === 0 ? `item-${item.id}` : ps.length === 1 ? `patch-${ps[0].id}` : `fix-${item.id}`;
-}
-
-const testKeys = new Map<string, string>();
-const testKey = (t: string) => {
-  let k = testKeys.get(t);
-  if (k === undefined) {
-    if (testKeys.size > 50_000) testKeys.clear();
-    testKeys.set(t, (k = t.replace(/\s*\([^)]*\)/g, "").trim().split("/").pop()!));
-  }
-  return k;
-};
-
-const VERDICT_ORDER = ["broken by patch", "still failing", "fixed", "infra", "pre-existing"];
-
-function relativeTest(r: RequestState, t: string): string {
-  return r.folder && t.startsWith(`${r.folder}/`) ? t.slice(r.folder.length + 1) : t;
-}
-
-const DISCARDED = "discarded";
-
-// Removes it, and nothing else happens.
-function discardButton(r: RequestState, p: PushView): Html {
-  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "decline-push", request: r.id, push: p.id, text: DISCARDED }], requestUrl(r.id))}<button class="btn small icon" title="Discard this push: it won't be made, and nothing else happens" aria-label="Discard">🗑</button></form>`;
-}
-
-// While it waits for you, or after you declined it without asking for a revision.
-function revisable(r: RequestState, p: PushView): boolean {
-  return !p.rev && !p.replan && (isWaiting(r, p) || (p.declined !== undefined && !p.withdrawn));
-}
-
-// The agent that planned it gets what you write, in its session, and plans what replaces it.
-function reviseBox(r: RequestState, p: PushView): Html {
-  const declined = p.declined !== undefined && p.declined !== DISCARDED ? p.declined : "";
-  return html`<form class="cmd revise joined" method="post" action="/api/commands">${commandFields([{ cmd: "revise-push", request: r.id, push: p.id }], requestUrl(r.id))}<textarea name="text" required rows="2" placeholder="What should it run instead? The agent that planned it gets this; what it returns replaces this push and its plan's others still waiting">${declined}</textarea><button class="btn small" title="Enter sends; Shift+Enter for a new line">Send</button></form>`;
-}
-
-// A comment's line, or its lines: 940–948 (9 lines).
-function commentLines(c: InlineComment): string {
-  return c.length && c.length > 1 ? `${c.line}–${c.line! + c.length - 1}` : String(c.line);
-}

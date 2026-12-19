@@ -36,7 +36,8 @@ One request's box. Query `open=1`: rendered open.
 
 ### GET /fragments/requests/<id>/folds/<fold>
 One fold's contents, when it opens. Query `within` (repeatable): the sections to render it in (none: the whole
-request). 404 `no such fold`.
+request). 404 `no such fold`. Not asked for a row's folds (`item-`, `patch-`, `fix-`, `jobs-`, `push-`): the page renders
+those from the request's model.
 
 ### GET /fragments/strip
 The top strip (running jobs, counts).
@@ -54,6 +55,16 @@ JSON `{ profilerOrigin, order, requests }`: `order` the overview's sections (`qu
 ### GET /api/requests/<id>/model
 JSON `{ version, profilerOrigin, model }`: `model` is what the page renders of a request (`RequestModel`,
 `src/view/model/request.ts`), `version` a hash of it: the same until the model changes. 404 for an unknown request.
+
+### GET /api/requests/<id>/patches/<patch>/extras
+JSON `PatchExtras` (`src/view/model/bodies.ts`), what a patch's row reads when it opens: `interdiff` (its interdiff's
+text, `null` when its file can't be read), `approved` (its interdiff since the version you approved), `findings` (its
+critical review's findings no author took up). Each only when the patch's model names it. 404 `no such patch`.
+
+### GET /api/requests/<id>/pushes/<push>/extras
+JSON `PushExtras` (`src/view/model/pushes.ts`), what a try push's row reads when it opens: `diffs`, by patch, the
+interdiff of each patch changed since the push it follows, the diff of each new one; `analysis`, once it's made, what
+it showed (each test that failed, under what the factory did with it; the fixes that held). 404 `no such push`.
 
 ### GET /api/pending
 JSON array: commands sent from the page and not run yet (shown as sent).

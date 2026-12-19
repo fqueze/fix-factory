@@ -8,6 +8,11 @@ import { rowParts } from "./html/rows.ts";
 import { buildRequestModel, modelVersion } from "./model/request.ts";
 import { overviewOrder } from "./model/summary.ts";
 import type { ModelEnv } from "./model/env.ts";
+import { readFileSync } from "node:fs";
+import { renderRequest } from "../server/pages/request.ts";
+import { needsExtras, rowFold } from "./html/bodies.ts";
+import { patchExtras } from "./model/bodies.ts";
+import { pushExtras } from "./model/pushes.ts";
 
 const source = new FixtureStateSource(resolve(import.meta.dirname, "../../test/fixtures/server"));
 const env: ModelEnv = { maxAgents: 10 };
@@ -71,5 +76,35 @@ describe("a request's rows", () => {
     const parts = rowParts("r-20261013-tab-failures", rows, Date.parse("2026-10-15T09:00:00Z"));
     assert.equal(parts["st:r-20261013-tab-failures:item-i-spinner"].value, '<span class="st run" title="The factory is working on it" data-view="st:r-20261013-tab-failures:item-i-spinner"></span>');
     assert.match(parts["state:r-20261013-tab-failures:item-i-spinner"].value, /^<span class="state" data-view="[^"]+"><span class="working">investigating · <span data-since="[^"]+">6 h<\/span><\/span><\/span>$/);
+  });
+});
+
+describe("a row's fold", () => {
+  const ctx = { ...env, ...view, interdiff: (p: { interdiffFile?: string }) => readFileSync(resolve(import.meta.dirname, "../../test/fixtures/server", p.interdiffFile!), "utf8") };
+  it("renders in the browser as the server renders it", () => {
+    let n = 0;
+    for (const r of source.listRequests()) {
+      const model = buildRequestModel(r, env);
+      const { bodies, pushes } = model;
+      const folds = new Set([...renderRequest(r, ctx, true).value.matchAll(/data-fold="((?:item|patch|fix|jobs|push)-[^"]+|jobs|finished-rest|declined-pushes)"/g)].map((m) => m[1]));
+      for (const fold of folds) {
+        const server = /<!--fold-->([^]*?)<!--\/fold-->/.exec(renderRequest(r, { ...ctx, onlyFold: fold }, true).value)?.[1];
+        // A push waiting for you has its body in sight, not in a fold: rendered with its row.
+        if (server === undefined && fold.startsWith("push-") && pushes[fold.slice(5)].waiting) continue;
+        const p = /^(?:patch-([^/]+)|fix-[^/]+\/(.+))$/.exec(fold)?.slice(1).find((x) => x !== undefined);
+        const extras = { patch: (id: string) => (needsExtras(bodies.patches[id]) ? patchExtras(r, bodies.patches[id], () => undefined, () => ctx.interdiff(r.patches[id])) : {}), push: (id: string) => pushExtras(r, pushes[id], {}) };
+        assert.equal(rowFold(r.id, model, fold, { ...view, lazy: (_f, content) => content() }, extras)?.value.replace(/ data-view="[^"]*"/g, ""), server?.replace(/ data-view="[^"]*"/g, ""), `${r.id} ${fold} ${p ?? ""}`);
+        n++;
+      }
+    }
+    assert.ok(n > 40, `${n} folds`);
+  });
+
+  it("has an item's jobs, a patch's review comments with where their answers stand", () => {
+    const { bodies } = buildRequestModel(source.getRequest("r-20261005-newtab")!, env);
+    const p = Object.values(bodies.patches).find((x) => x.review?.comments.length)!;
+    assert.ok(p.review!.comments.every((c) => typeof c.id === "number" && c.author));
+    const i = Object.values(bodies.items).find((x) => x.jobs)!;
+    assert.ok(i.jobs!.lines.every((j) => j.job && j.startedAt));
   });
 });

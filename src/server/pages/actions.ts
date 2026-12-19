@@ -5,7 +5,11 @@ import type { FindingEntry } from "../../state/issue-findings.ts";
 import { jobUrl, machProfileLinks } from "./activity.ts";
 import { canDismiss, canRetry, reviewLimitFlag, unreachable } from "../../state/flags.ts";
 import { html, join, type Html } from "../html.ts";
-import { bugDraftData, actionKind, COMMAND_LABELS, isLanded, linkify, commandFields, enterBugUrl, metaBugUrl, groupLabel, jobLabel, pushName, jobNoun, refusedOf, needsMetaBug, plural, requestUrl, elapsed, stackOfPatch, submitChecks, regressionStatus, itemFileLink, type ActionKind, type FileLink, type RenderContext } from "./common.ts";
+import { approveForm } from "../../view/html/push-rows.ts";
+import { approveOf } from "../../view/model/pushes.ts";
+import { bugBox, commandButton, continueBox, copyButton, handBackButton, stopButton, tellAgentBox } from "../../view/html/controls.ts";
+export { bugBox, continueBox, copyButton, handBackButton, stopButton, tellAgentBox };
+import { bugDraftData, actionKind, COMMAND_LABELS, isLanded, linkify, commandFields, enterBugUrl, metaBugUrl, groupLabel, jobLabel, pushName, jobNoun, refusedOf, plural, requestUrl, elapsed, stackOfPatch, submitChecks, itemFileLink, type ActionKind, type FileLink, type RenderContext } from "./common.ts";
 
 // The ⚑ area of one open needs-user entry: what you're asked, why, and the buttons.
 export function renderAction(r: RequestState, n: NeedsUser, ctx: RenderContext): Html {
@@ -273,10 +277,6 @@ export function renderRefused(r: RequestState, x: RefusedCommand): Html {
   return html`<div class="action" data-key="${x.key}"><span class="flag">${title}</span>${flagCopy(r, { ...x, action: `${title} (command ${x.command})` })}${dismissButton(r.id, x.key, requestUrl(r.id))}${why(x.detail)}</div>`;
 }
 
-// Close: the factory stops working on the group, deleting nothing (its row stays, closed; Reopen brings it back).
-export function handBackButton(request: string, item: string, back: string): Html {
-  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ cmd: "hand-back", request, item }], back)}<button class="btn small" title="The factory stops working on this item. Nothing is deleted: its notes and branch stay, and Reopen brings it back">Close</button></form>`;
-}
 
 // An author with a session is resumed where it stopped; anything else runs again.
 export function retryButton(request: string, job: JobView, back: string): Html {
@@ -285,9 +285,6 @@ export function retryButton(request: string, job: JobView, back: string): Html {
     : commandButton(request, { cmd: "retry", job: job.job }, "Retry", back, true, `Runs ${jobNoun(job.name)} again`);
 }
 
-function commandButton(request: string, c: object, label: string, back: string, primary = false, title?: string): Html {
-  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields([{ ...c, request }], back)}<button class="btn small${primary ? " primary" : ""}"${title ? html` title="${title}"` : null}>${label}</button></form>`;
-}
 
 // Its findings not sent yet become a plan request, whose agent proposes their work items for you to accept.
 export function planFindingsButton(request: string, n: number, back: string): Html {
@@ -341,22 +338,8 @@ function dismissButton(request: string, key: string, back: string): Html {
   return commandButton(request, { cmd: "dismiss", key }, "Dismiss", back);
 }
 
-export function stopButton(request: string, job: string, back: string): Html {
-  return commandButton(request, { cmd: "stop", job }, "Stop", back);
-}
 
-// Resumes the item's author with what you type.
-// running: its author gets it after its current tool call, rather than in a resumed session.
-export function continueBox(request: string, item: string, back: string, running = false, placeholder = "Tell its author what to do…"): Html {
-  const title = running ? "Its author gets your message after its current command, and goes on with it" : "Resumes its author's session with your message; its patch then goes through lint and critical review again";
-  return html`<form class="inline cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "continue", request, item }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="${placeholder}"></textarea><button class="btn small" title="${title}">Send</button></form>`;
-}
 
-// Your message to a running agent that isn't an item's author (one planning a request, say): it gets it after its
-// current tool call.
-export function tellAgentBox(request: string, job: string, back: string): Html {
-  return html`<form class="inline cmd joined" method="post" action="/api/commands">${commandFields([{ cmd: "tell-agent", request, job }], back)}<textarea class="oneline" name="text" required rows="1" placeholder="Give it a hint…"></textarea><button class="btn small" title="It gets your message after its current command, and goes on with it; ended before, it never reads it">Send</button></form>`;
-}
 
 // The plan a recovery entry asks about: its job's latest plan, or the latest plan
 // when it names no job.
@@ -374,28 +357,9 @@ function findStack(r: RequestState, n: NeedsUser): StackView | undefined {
 
 // One button for these pushes; their commands and tasks are on their rows.
 export function approvePushControls(r: RequestState, pushes: PushView[], back: string): Html {
-  // A push after regressions nothing fixes yet won't fix them: pushing is your call.
-  // Its tooltip says what "anyway" ignores: each push's failures from its stack's previous push that nothing fixes.
-  const unfixed = pushes.flatMap((p) => {
-    const list = (p.regressions ?? []).filter((g) => regressionStatus(r, g) === "not fixed");
-    return list.length ? [`${pushes.length > 1 ? `${p.title ?? p.id}: ` : ""}nothing fixes yet what ${p.since ? pushName(r, p.since) : "the previous push"} showed:\n${list.map((g) => `• ${g.failure}${g.causedBy ? ` (from ${g.causedBy})` : ""}`).join("\n")}`] : [];
-  });
-  const anyway = unfixed.length > 0;
-  const label = anyway ? (pushes.length === 1 ? "Push anyway" : "Push all anyway") : pushes.length === 1 ? "Approve" : pushes.length === 2 ? "Approve both" : `Approve all ${pushes.length}`;
-  return html`<form class="inline cmd" method="post" action="/api/commands">${commandFields(
-    pushes.map((p) => ({ cmd: "approve-push", request: r.id, push: p.id })),
-    back,
-  )}<button class="btn small primary"${anyway ? html` title="${unfixed.join("\n\n")}"` : null}>${label}</button></form>`;
+  return approveForm(r.id, approveOf(r, pushes), back);
 }
 
-// One box for both answers to a bug draft: a number sets the bug, anything else
-// is a comment for revise-bug-draft.md.
-// before: what goes before its input (the meta bug's ⧉).
-export function bugBox(request: string, patch: string, back: string, cls = "inline", before?: Html): Html {
-  return html`<form class="${cls} cmd" method="post" action="/api/commands">${commandFields([{ cmd: "set-bug", request, patch }], back)}${before ?? null}<input type="text" name="bugOrText" required placeholder="${
-    patch === "meta" ? "Paste the meta bug number, or comment on the draft" : "Paste the bug number, or comment on the draft"
-  }"><button class="btn small">Send</button></form>`;
-}
 
 // The checks say what isn't ready yet; you decide, but a WIP or DEBUG commit is never submitted.
 // Only the checks that fail, before the command: you decide, but a WIP or DEBUG commit is never submitted.
@@ -410,11 +374,6 @@ export function summaryId(request: string, stack: string): string {
   return `summary-${request}-${stack}`;
 }
 
-// Copies the value or text of the element with this id (see client.js).
-// prefix: put before the text copied.
-export function copyButton(id: string, label: string, primary = false, prefix?: string): Html {
-  return html`<button type="button" class="btn small${primary ? " primary" : ""}" data-copy="${id}"${prefix ? html` data-copy-prefix="${prefix}"` : null}>${label}</button>`;
-}
 
 export function stackViewerLink(r: RequestState, stack: StackView, primary = false): Html {
   return html`<a class="btn small${primary ? " primary" : ""}" href="/requests/${encodeURIComponent(r.id)}/stacks/${encodeURIComponent(stack.id)}/review" target="_blank">Review patches ↗</a>`;

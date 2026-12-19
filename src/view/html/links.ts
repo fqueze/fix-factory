@@ -6,6 +6,16 @@ export const PHABRICATOR = "https://phabricator.services.mozilla.com";
 export const BUGZILLA = "https://bugzilla.mozilla.org";
 export const TREEHERDER = "https://treeherder.mozilla.org/jobs?repo=try&revision=";
 
+// A job's files and what's made of them, served by the server.
+export function jobUrl(request: RequestId, job: string, what: "activity" | "transcript" | "profile" | "log" | `mach-profile-${number}`): string {
+  return `/api/requests/${encodeURIComponent(request)}/jobs/${encodeURIComponent(job)}/${what}`;
+}
+
+// The patch in stack-viewer, where comments go back to its author.
+export function patchViewLink(request: string, patch: string, label = "review"): Html {
+  return html`<a href="/requests/${encodeURIComponent(request)}/patches/${encodeURIComponent(patch)}/view" target="_blank" rel="noopener" title="Opens the patch in stack-viewer; your comments there go to its author">${label}</a>`;
+}
+
 export function requestUrl(id: string): string {
   return `/requests/${encodeURIComponent(id)}`;
 }

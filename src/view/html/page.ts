@@ -7,7 +7,12 @@ import { summaryParts } from "./summary.ts";
 import { testPlansPanel } from "./test-plans.ts";
 import { rowParts } from "./rows.ts";
 import type { ViewEnv } from "./env.ts";
+import { rowFold, needsExtras } from "./bodies.ts";
+import { lazyBox } from "./controls.ts";
 import type { RequestModel } from "../model/request.ts";
+import { needsPushExtras } from "./pushes.ts";
+import type { PatchExtras } from "../model/bodies.ts";
+import type { PushExtras } from "../model/pushes.ts";
 
 // A request's parts, by key (their data-view attribute).
 export function requestParts(model: RequestModel, env: ViewEnv): Record<string, Html> {
@@ -15,8 +20,17 @@ export function requestParts(model: RequestModel, env: ViewEnv): Record<string, 
 }
 
 const versions = new Map<string, string>(); // per request, the version of the model its parts show
+const models = new Map<string, { model: RequestModel; profilerOrigin: string }>(); // per request, its latest model
 const shown = new WeakMap<Element, string>(); // per part on the page, what it was rendered as
 const fetching = new Map<string, string | undefined>(); // per request being fetched: the version asked for since
+
+async function fetchModel(id: string): Promise<{ version: string; profilerOrigin: string; model: RequestModel } | undefined> {
+  const r = await fetch(`/api/requests/${encodeURIComponent(id)}/model`, { headers: { Accept: "application/json" } });
+  if (!r.ok) return undefined;
+  const body = (await r.json()) as { version: string; profilerOrigin: string; model: RequestModel };
+  models.set(id, body);
+  return body;
+}
 
 async function update(id: string, version?: string): Promise<void> {
   if (version !== undefined && versions.get(id) === version) return;
@@ -26,9 +40,8 @@ async function update(id: string, version?: string): Promise<void> {
   }
   fetching.set(id, undefined);
   try {
-    const r = await fetch(`/api/requests/${encodeURIComponent(id)}/model`, { headers: { Accept: "application/json" } });
-    if (r.ok) {
-      const body = (await r.json()) as { version: string; profilerOrigin: string; model: RequestModel };
+    const body = await fetchModel(id);
+    if (body) {
       versions.set(id, body.version);
       show(id, requestParts(body.model, { now: Date.now(), profilerOrigin: body.profilerOrigin, baseUrl: location.origin }));
     }
@@ -59,6 +72,39 @@ function show(id: string, parts: Record<string, Html>): void {
   if (holes) (window as unknown as { factoryRefresh?: (id: string) => void }).factoryRefresh?.(id);
 }
 
+// A row's fold, as it opens: rendered from its request's model (fetched first, if the page has none yet), with what a
+// patch's or push's fold reads when it has some. Undefined: a fold the server renders.
+const ROW_FOLD = /^(?:(?:item|patch|fix|jobs|push)-|jobs$|finished-rest$|declined-pushes$)/;
+const extras = new Map<string, Promise<unknown>>(); // by what they're read from: they don't change
+function extrasOf<T>(key: string, url: string): Promise<T> {
+  if (!extras.has(key)) extras.set(key, fetch(url).then((r) => (r.ok ? r.json() : undefined)));
+  return extras.get(key) as Promise<T>;
+}
+async function fold(src: string): Promise<string | undefined> {
+  const m = /^\/fragments\/requests\/([^/]+)\/folds\/([^/?]+)$/.exec(src);
+  if (!m || !ROW_FOLD.test(decodeURIComponent(m[2]))) return undefined;
+  const [id, name] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
+  const got = models.get(id) ?? (await fetchModel(id));
+  if (!got) return undefined;
+  const { bodies, pushes, pushList } = got.model;
+  const opened = (window as unknown as { factoryOpened: (request: string, fold: string) => boolean }).factoryOpened;
+  const api = `/api/requests/${encodeURIComponent(id)}`;
+  const patches: Record<string, PatchExtras> = {};
+  for (const p of name.match(/^(?:patch-([^/]+)|fix-[^/]+\/(.+))$/)?.slice(1) ?? []) {
+    const b = p === undefined ? undefined : bodies.patches[p];
+    if (b && needsExtras(b)) patches[p!] = (await extrasOf<PatchExtras>(`${id} ${p} ${b.review?.interdiff} ${b.approved?.job} ${b.findings?.job}`, `${api}/patches/${encodeURIComponent(p!)}/extras`)) ?? {};
+  }
+  // A push's, or those of the pushes in these folds that come open.
+  const listed = name === "finished-rest" ? pushList.finished : name === "declined-pushes" ? pushList.declined : [];
+  const read: Record<string, PushExtras> = {};
+  for (const p of name.startsWith("push-") ? [name.slice(5)] : listed.filter((x) => opened(id, `push-${x}`))) {
+    const push = pushes[p];
+    if (push && needsPushExtras(push)) read[p] = (await extrasOf<PushExtras>(`${id} ${push.id} ${push.shows} ${JSON.stringify(push.since)}`, `${api}/pushes/${encodeURIComponent(push.id)}/extras`)) ?? { diffs: {} };
+  }
+  const env = { now: Date.now(), profilerOrigin: got.profilerOrigin, baseUrl: location.origin, lazy: (f: string, content: () => Html) => (opened(id, f) ? content() : lazyBox(id, f)) };
+  return rowFold(id, got.model, name, env, { patch: (p) => patches[p] ?? {}, push: (p) => read[p] ?? { diffs: {} } })?.value;
+}
+
 document.addEventListener("factory:model", (e) => {
   const { request, version } = (e as CustomEvent<{ request: string; version: string }>).detail;
   void update(request, version);
@@ -80,6 +126,7 @@ const legacy = (live: Element, fresh: Element): boolean => {
   return true;
 };
 (window as unknown as { factoryView: object }).factoryView = {
+  fold,
   morph: (live: Element, fresh: Element) => morph(live, fresh, legacy),
   morphChildren: (live: ParentNode & Node, fresh: ParentNode & Node) => morphChildren(live, fresh, legacy),
 };

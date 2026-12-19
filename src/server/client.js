@@ -265,6 +265,10 @@
     var cookie = "opened=" + encodeURIComponent(text);
     if (document.cookie.split("; ").indexOf(cookie) < 0) document.cookie = cookie + "; path=/; SameSite=Lax";
   }
+  // For src/view/html/page.ts: whether a fold is open, to render its contents.
+  window.factoryOpened = function (request, fold) {
+    return opened.has(request + " " + fold);
+  };
   function reopenFolds(root) {
     pasteFields(false);
     root.querySelectorAll("details.req, details[data-fold], .sec[data-fold], .clip[data-fold]").forEach(function (d) {
@@ -530,7 +534,16 @@
         // The folds and sections on the way to it: the server renders those, not every other one's contents.
         var within = [];
         for (var a = d.parentElement && d.parentElement.closest("details[data-fold], .sec[data-fold]"); a; a = a.parentElement && a.parentElement.closest("details[data-fold], .sec[data-fold]")) within.push("within=" + encodeURIComponent(a.dataset.fold));
-        fetchText(box.dataset.src + "?" + (within.length ? within.join("&") : "within=")).then(
+        var get = function () {
+          return fetchText(box.dataset.src + "?" + (within.length ? within.join("&") : "within="));
+        };
+        // A row's, rendered from its request's model (src/view/html/page.ts).
+        var text = window.factoryView
+          ? window.factoryView.fold(box.dataset.src).then(function (t) {
+              return t === undefined ? get() : t;
+            })
+          : get();
+        text.then(
           function (text) {
             if (!box.isConnected) return;
             var fresh = parse(text);

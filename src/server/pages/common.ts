@@ -1,11 +1,12 @@
-import { basename } from "node:path";
 import type { PlanningPass } from "../../state/planning-pass.ts";
-import type { BugDraft, Command, ItemId, ItemState, ItemView, JobView, NeedsUser, PatchView, PushView, RefusedCommand, Regression, RequestId, RequestState, StackView } from "../../types.ts";
+import type { BugDraft, Command, ItemState, ItemView, JobView, NeedsUser, PatchView, PushView, RefusedCommand, Regression, RequestId, RequestState, StackView } from "../../types.ts";
 import { REQUEST_STEPS } from "../commands.ts";
 import { html, join, type Html } from "../html.ts";
 import { AGENT_PATH, BUGZILLA, PHABRICATOR, TREEHERDER, bugUrl, itemFileLink, linkify, linkRequestText, phabUrl, profileUrl, requestUrl, type FileLink } from "../../view/html/links.ts";
-import { formatCost, formatDate, formatDuration, shownCost } from "../../view/html/format.ts";
+import { formatCost, formatDate, formatDuration, plural, shownCost } from "../../view/html/format.ts";
+export { plural };
 import { commandFields, PHAB_ICON } from "../../view/html/forms.ts";
+import { lazyBox } from "../../view/html/controls.ts";
 export { commandFields, PHAB_ICON };
 export { AGENT_PATH, BUGZILLA, PHABRICATOR, TREEHERDER, bugUrl, itemFileLink, linkify, linkRequestText, phabUrl, profileUrl, requestUrl, type FileLink, formatCost, formatDate, formatDuration, shownCost };
 import { needsMetaBug as stackNeedsMetaBug } from "../../state/meta-bug.ts";
@@ -599,9 +600,7 @@ export function firstOf(n: number, items: Html[], fold?: string): Html {
     : html`${items.slice(0, n)}<li class="more"><details class="fold rest"${fold ? html` data-fold="${fold}"` : null}><summary>+${items.length - n} more</summary><ul>${items.slice(n)}</ul></details></li>`;
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
+
 
 // Hidden fields of a command form: the command's JSON, and where to come back to
 // when the page is used without its script.
@@ -665,7 +664,7 @@ export function foldContent(r: RequestState, ctx: RenderContext, fold: string, c
     }
   }
   if (!ctx.openFolds || ctx.openFolds.get(r.id)?.has(fold)) return content();
-  return html`<div class="lazy" data-src="/fragments/requests/${encodeURIComponent(r.id)}/folds/${encodeURIComponent(fold)}"></div>`;
+  return lazyBox(r.id, fold);
 }
 
 

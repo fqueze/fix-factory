@@ -13,7 +13,7 @@ import { jobDir } from "../state/jobs.ts";
 import type { FactoryConfig, JobView, PatchView, PushView, RequestState } from "../types.ts";
 import { HostCheck } from "./host-check.ts";
 import { commandsFromForm, validateCommand } from "./commands.ts";
-import { conversationOf, jobUrl, renderActivity, type Activity } from "./pages/activity.ts";
+import { conversationOf, renderActivity, type Activity } from "./pages/activity.ts";
 import { AGENT_PATH, enterBugUrl, type RenderContext } from "./pages/common.ts";
 import { readFeedback, renderFeedback } from "./pages/feedback.ts";
 import { renderMain, renderOnTry, renderOverview, renderStrip } from "./pages/overview.ts";
@@ -35,6 +35,8 @@ import { runDir, runExit, sendInput, startRun } from "../cli/mozphab.ts";
 import { mozPhabCommand, mozPhabReorgCommand, reorgStack } from "./pages/actions.ts";
 import type { ModelEnv } from "../view/model/env.ts";
 import { buildRequestModel, modelVersion, type RequestModel } from "../view/model/request.ts";
+import { patchExtras } from "../view/model/bodies.ts";
+import { pushExtras } from "../view/model/pushes.ts";
 import { overviewOrder } from "../view/model/summary.ts";
 
 export interface ServerOptions {
@@ -501,8 +503,8 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
 
   // What models read besides a request's state.
   function modelEnv(): ModelEnv {
-    const { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle } = ctx(undefined);
-    return { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle };
+    const { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl } = ctx(undefined);
+    return { maxAgents, maxWorktrees, runningBuilds, runningAgents, planning, freeDiskGB, fingerprint, sessionCost, readData, commitTitle, pushCommits, testElsewhere, landoUrl };
   }
 
   function ctx(req: IncomingMessage | undefined, open?: string[]): RenderContext {
@@ -629,6 +631,20 @@ export function createFactoryServer(opts: ServerOptions): FactoryServer {
     if ((m = path.match(/^\/api\/requests\/([^/]+)\/model$/))) {
       const { model, version } = modelOf(getRequest(decodeURIComponent(m[1])));
       return send(res, 200, "application/json", JSON.stringify({ version, profilerOrigin: profilerOrigin(req), model }));
+    }
+    // What a patch's row reads when it opens: its interdiffs, its critical review's findings.
+    if ((m = path.match(/^\/api\/requests\/([^/]+)\/patches\/([^/]+)\/extras$/))) {
+      const r = getRequest(decodeURIComponent(m[1]));
+      const body = modelOf(r).model.bodies.patches[decodeURIComponent(m[2])];
+      if (!body) throw new HttpError(404, "no such patch");
+      return send(res, 200, "application/json", JSON.stringify(patchExtras(r, body, readData)));
+    }
+    // What a try push's row reads when it opens: the diffs of what changed since its previous push.
+    if ((m = path.match(/^\/api\/requests\/([^/]+)\/pushes\/([^/]+)\/extras$/))) {
+      const r = getRequest(decodeURIComponent(m[1]));
+      const body = modelOf(r).model.pushes[decodeURIComponent(m[2])];
+      if (!body) throw new HttpError(404, "no such push");
+      return send(res, 200, "application/json", JSON.stringify(pushExtras(r, body, { ...modelEnv(), commitDiff })));
     }
     // The page's modules, their types stripped: no build step.
     if ((m = path.match(/^\/view\/html\/([\w-]+)\.ts$/))) {
