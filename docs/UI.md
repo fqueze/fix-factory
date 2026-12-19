@@ -97,7 +97,9 @@ and the pages their links open (stack review, patch and push views, an item's fi
   it's folded: tens of milliseconds from an event written to the page told, on the biggest request. A closed fold's contents aren't rendered (`<div class="lazy">`): opening it
   renders them alone into that placeholder, with what they read (extras, an agent's conversation, a push's jobs)
   fetched first (`data-loading` meanwhile), each rendered alone into its place once it arrives. Closing a fold renders
-  nothing. `client.js` keeps what you opened (the
+  nothing. A link to a request (`/requests/<id>`: a try push's test "left to" another request, "moved to", "sent to",
+  "On try now") whose box is on the page opens it there, its body rendered first, and scrolls to it (or to the row
+  its hash names) rather than loading its page. `client.js` keeps what you opened (the
   URL's hash; `window.factoryOpened`), passes the server's events on (`factory:changed`, `factory:model`,
   `factory:resync`) and handles your clicks (forms, copy, menus, moz-phab runs, presence).
 - **The CLI** (`src/cli/ui.ts`, `docs/CLI.md`): the same models as text. Its cache (`~/.cache/fix-factory/ui`) is

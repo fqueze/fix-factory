@@ -37,6 +37,7 @@ declare global {
   interface Window {
     factoryOpened: (request: string, fold?: string) => boolean; // a fold of a request, or the request itself
     factoryOpenedIn: (request: string) => string[]; // the folds open in a request
+    factoryGoTo: (target: Element) => void; // opens it and the folds it's in, and scrolls to it
   }
 }
 
@@ -451,6 +452,33 @@ document.addEventListener(
   },
   true,
 );
+
+// A link to a request (/requests/<id>, from another request's or the overview's) whose box is on the page: that request
+// opened, its body rendered, and scrolled to (to the row its hash names, if any), rather than its own page loaded. A
+// click meant for a new tab or window goes as it is.
+document.addEventListener("click", (event) => {
+  const a = (event.target as Element).closest?.<HTMLAnchorElement>("a[href^='/requests/']");
+  if (!a || a.target || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const m = /^\/requests\/([^/]+)$/.exec(a.pathname);
+  const id = m && decodeURIComponent(m[1]);
+  if (!id || !requestElement(id)) return;
+  event.preventDefault();
+  const go = () => {
+    const at = a.hash.length > 1 ? document.getElementById(decodeURIComponent(a.hash.slice(1))) : null;
+    window.factoryGoTo(at ?? requestElement(id)!);
+  };
+  revealed.add(id);
+  if (models.has(id)) {
+    show();
+    go();
+    return;
+  }
+  void getJson<{ version: string; model: RequestModel }>(`${api(id)}/model`).then((b) => {
+    models.set(id, { version: b.version, model: b.model });
+    show();
+    go();
+  });
+});
 
 // The feedback page
 

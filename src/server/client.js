@@ -128,6 +128,8 @@
     while (getComputedStyle(target).display === "contents" && target.firstElementChild) target = target.firstElementChild;
     target.scrollIntoView();
   }
+  // For src/view/html/page.ts: a link to another request on the page goes there once its body is rendered.
+  window.factoryGoTo = goTo;
   document.addEventListener("click", function (event) {
     var a = event.target.closest && event.target.closest('a[href^="#"]');
     var id = a && a.hash.length > 1 && decodeURIComponent(a.hash.slice(1));
